@@ -46,6 +46,9 @@ APP_CLIENT_APK_BYTES = 230290259
 SEND_SMS_PATH = "/biz-orange/LN/uamrandcode/sendMsgLoginNew"
 LOGIN_PATH = "/biz-orange/LN/uamsmscode/login"
 INIT_PATH = "/biz-orange/DN/init/startInit"
+AUTO_LOGIN_PATH = "/biz-orange/LN/uamrandcodelogin/autoLogin"
+# 手机设备档案里可覆盖外层信封的字段：同一台手机的固定指纹，官方按这些认设备
+DEVICE_ENVELOPE_KEYS = ('ak', 'cid', 'ctid', 'cv', 'en', 'imei', 'nt', 'sb', 'sn', 'sp', 'st', 'sv', 'tel', 'xc', 'prov', 'city')
 REFRESH_PATH = "/biz-orange/DN/refreshSession"
 AUTH_REFRESH_PATH = "/biz-orange/LN/newuamauthlogin/login"
 SMS_COOLDOWN_SECONDS = 60
@@ -146,6 +149,7 @@ class AppLoginSession:
     xk: str = field(default="null", repr=False)
     cookie: str = field(default="", repr=False)
     phone: str = field(default="", repr=False)
+    device: dict = field(default_factory=dict, repr=False)
     sms_sent_at: float = 0
     sms_request_id: str = field(default='', repr=False)
     slider_required: bool = False
@@ -168,11 +172,13 @@ class AppLoginSession:
                    xk=context.get('xk') or 'null', cookie=credentials['cookie'], phone=credentials['phone'],
                    user_info=dict(credentials.get('profile') or {}), app_authenticated=True,
                    refresh_token=context.get('refreshToken') or '', validity_term=context.get('validityTerm') or '',
-                   refreshed_at=context.get('refreshed_at') or 0)
+                   refreshed_at=context.get('refreshed_at') or 0,
+                   device=dict(context.get('device') or {}))
 
     def export_context(self):
         return {'device_id':self.device_id, 'xk':self.xk, 'refreshToken':self.refresh_token,
-                'validityTerm':self.validity_term, 'refreshed_at':self.refreshed_at}
+                'validityTerm':self.validity_term, 'refreshed_at':self.refreshed_at,
+                'device':dict(self.device)}
 
     def capture_profile(self, value):
         profile = value.get('rspBody') or {}
@@ -202,6 +208,8 @@ class AppLoginSession:
         }
         if login_component:
             value.update(appKey="00000159", baseFrameVersion="0.0.1", componentID="BI2021SA000055", componentVersion="2.0.0")
+        # 设备档案优先：沿用手机自己的指纹，官方才认作同一台设备，不挤掉手机 APP
+        value.update({key:self.device[key] for key in DEVICE_ENVELOPE_KEYS if self.device.get(key) not in (None, '')})
         return value
 
     @contextmanager
@@ -260,6 +268,11 @@ class AppLoginSession:
         }
 
     def initialize(self):
+        # 已经握着设备身份（导入的档案或上次登录留下的 xk）时绝不调用 startInit：
+        # 那会给本机发一张新设备票，官方据此把手机端的会话判成其他设备并挤下线。
+        if self.xk not in ('null', '', None):
+            self.initialized_at = self.initialized_at or time.monotonic()
+            return {}
         # Initialization may issue an anonymous Cookie; it must never replace
         # the authenticated session being renewed.
         authenticated_cookie = self.cookie if self.app_authenticated else ''
@@ -283,6 +296,29 @@ class AppLoginSession:
         self.initialized_at = time.monotonic()
         return value
 
+    def auto_login(self):
+        """用已有设备身份现签一张新会话：不发送短信，也不新建官方设备。"""
+        if not self.phone or self.xk in ('null', '', None):
+            raise AppCredentialError('该账号缺少设备身份，请先导入手机设备档案。', login_required=True)
+        previous, self.cookie = self.cookie, 'JSESSIONID=import-device-placeholder; UID=placeholder'
+        try:
+            _, value, _ = self.call(self.device.get('autoLoginPath') or AUTO_LOGIN_PATH, {
+                'cellNum':encrypt_phone(self.phone), 'sysTime':str(int(time.time() * 1000)),
+                'imei':self.device.get('imei') or '', 'pageUrl':'ZF10000', 'reqSource':'init',
+                'channelId':'1', 'sendSmsFlag':'0',
+            })
+            self.require_success(value, '续期')
+        except AppLoginError:
+            self.cookie = previous
+            raise
+        if 'JSESSIONID=' not in self.cookie:
+            self.cookie = previous
+            raise AppLoginError('官方未返回 APP 会话，请稍后主动重试。')
+        self.capture_profile(value)
+        self.app_authenticated = True
+        self.refreshed_at = time.time()
+        return self.cookie
+
     def refresh(self, *, force_identity=False):
         """APP 90000 keepalive, then bounded token auth after server timeout.
 
@@ -297,6 +333,9 @@ class AppLoginSession:
             _, value, _ = self.call(REFRESH_PATH, {'cellNum':self.phone})
             code = str(value.get('retCode','unknown'))
             if code == '410000' or force_identity and code == '000000':
+                if not self.refresh_token and self.device and self.xk not in ('null', '', None):
+                    # 没有 refreshToken 但握着这台手机的设备档案：直接现签，不打扰手机、不发短信
+                    return self.auto_login()
                 if not self.refresh_token:
                     message = '账号缺少身份续期凭据，请重新验证一次。' if force_identity and code == '000000' else '旧 APP 会话已超时，且旧版记录缺少续期凭据，请重新验证一次。'
                     raise AppCredentialError(message, code=code, login_required=True)

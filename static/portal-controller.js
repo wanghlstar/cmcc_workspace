@@ -251,6 +251,20 @@ if (isManager) {
     if (!reloginId && !byId('phone').reportValidity()) return;
     managerAction(() => sendManagerSms(Boolean(smsAttempts.get(smsKey())?.expiresAt > Date.now())));
   });
+  byId('device-login').addEventListener('click', () => {
+    if (reloginId) { portalFeedback('请先取消重新登录，再改用无短信登录。'); return; }
+    if (!byId('phone').reportValidity()) return;
+    const text = byId('device-profile').value.trim();
+    if (!text) { portalFeedback('请先粘贴手机设备档案（含 xk）。'); return; }
+    managerAction(async () => {
+      portalFeedback('正在用设备身份现签会话，不会发送短信…');
+      const result = await portalApi('/api/logins/auto', {
+        phone:byId('phone').value.trim(), name:byId('login-name').value.trim(), device:text});
+      portalFeedback(result.message || '已按手机设备身份建立登录。', true);
+      byId('device-profile').value = ''; byId('manager-login-form').reset();
+      window.publishAccountsChanged(); onLogin?.(result.account); await refreshPool();
+    });
+  });
   byId('manager-login-form').addEventListener('submit', event => {
     event.preventDefault(); const attempt=smsAttempts.get(smsKey());
     if (!(attempt?.expiresAt > Date.now())) { portalFeedback('请先获取当前账号的验证码。'); return; }

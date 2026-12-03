@@ -114,6 +114,7 @@ EXPECTED_URL_RULES = (
     ('/api/login/select', 'select_login', ('POST',)),
     ('/api/login/sms', 'send_login_sms', ('POST',)),
     ('/api/logins', 'saved_logins', ('GET',)),
+    ('/api/logins/auto', 'auto_login', ('POST',)),
     ('/api/logins/check', 'check_login', ('POST',)),
     ('/api/logins/login', 'login', ('POST',)),
     ('/api/logins/logout', 'logout_managed_login', ('POST',)),
@@ -329,7 +330,7 @@ class RM27BackendModularizationTests(unittest.TestCase):
                 for rule in app.url_map.iter_rules()
             )
         )
-        self.assertEqual(len(actual_rules), 177)
+        self.assertEqual(len(actual_rules), 178)
         self.assertEqual(actual_rules, EXPECTED_URL_RULES)
 
         actual_extensions = tuple(sorted(app.extensions.keys()))

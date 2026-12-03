@@ -15,6 +15,12 @@
     <label for="code">短信验证码</label><div class="manager-code-row"><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="6 位验证码" required><button id="send-sms" type="button" class="portal-secondary">获取验证码</button></div>
     <section id="login-slider-required" class="login-verification" aria-label="官方登录滑块验证" hidden><strong>需要官方滑块验证</strong><p id="login-slider-message" role="status"></p><div id="login-captcha"></div><button id="login-captcha-cancel" class="portal-quiet" type="button">取消验证</button></section>
     <button id="manager-login-button" class="portal-primary full" type="submit">登录并加入账号池</button>
+    <section id="device-import" class="device-import">
+      <p class="muted">不发短信也能登录：粘贴手机自己的设备档案 <code>cmcc_session_&lt;手机号&gt;.json</code> 全文（或抓包工具里那条 <code>autoLogin</code> 请求）。官方认作同一台手机，只续会话、不新建设备，因此手机 APP 不会被挤下线。</p>
+      <label for="device-profile">手机设备档案 <small>必填，含 xk；本机加密保存</small></label>
+      <textarea id="device-profile" rows="4" spellcheck="false" placeholder='{"phone":"13800000000","url":"https://client.app.coc.10086.cn/biz-orange/LN/uamrandcodelogin/autoLogin","xk":"…","template":{ … }}'></textarea>
+      <button id="device-login" type="button" class="portal-secondary full">无短信登录（不影响手机 APP）</button>
+    </section>
   </form><p id="portal-feedback" class="portal-feedback" role="status"></p><div class="manager-note">同一手机号只登录一次。退出账号会同时清除各功能中的对应会话。</div></section></div>
   <footer class="portal-footer">账号和登录凭据加密保存在本机；验证码不保存。重启后自动恢复会话。</footer>
 </div></body></html>

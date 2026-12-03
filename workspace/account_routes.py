@@ -1,14 +1,17 @@
 """Core workbench pages and shared account management HTTP routes."""
 from __future__ import annotations
 
+import json
 import re
 import time
+from urllib.parse import urlsplit
 
 from flask import jsonify, request, send_from_directory, session
 
 from features.lingxi.client import LingxiError
 from recharge.cmcc import ActivityError
-from workspace.accounts.login import AppCredentialError, AppLoginError, SMS_VALID_SECONDS
+from workspace.accounts.login import (DEVICE_ENVELOPE_KEYS, AppCredentialError, AppLoginError,
+                                     SMS_VALID_SECONDS)
 from workspace.accounts.storage import LoginStorageError
 from workspace.feature_runtime import FeatureLease, feature_scope
 from workspace.http_transport import RequestException
@@ -136,6 +139,9 @@ def register_account_routes(app, coordinator: WorkspaceSessionCoordinator) -> No
                                 flow = coordinator.new_login_session()
                                 if device_id:
                                     flow.device_id = device_id
+                                device = (saved.app_context.get('device') if saved else None)
+                                if isinstance(device, dict) and device.get('xk'):
+                                    flow.device, flow.xk = dict(device), device['xk']
                                 with unified.lock:
                                     unified.pending[phone] = flow
                             coordinator.set_login_flow(session['sid'], flow)
@@ -253,6 +259,69 @@ def register_account_routes(app, coordinator: WorkspaceSessionCoordinator) -> No
             return jsonify(error=str(exc), app_login_complete=app_login_complete), 400
         except RequestException:
             return jsonify(error='连接灵犀登录服务失败，请稍后重试。', app_login_complete=app_login_complete), 502
+        finally:
+            held_lock.release()
+
+    @app.post('/api/logins/auto')
+    def auto_login():
+        """无短信登录：用导入的手机设备档案现签会话，不发验证码，也不挤掉手机 APP。"""
+        if unified.load_error:
+            raise LoginStorageError(unified.load_error)
+        value = request.get_json(silent=True) or {}
+        phone, name = value.get('phone'), value.get('name', '')
+        raw = value.get('device')
+        if isinstance(raw, str) and len(raw) <= 65536:
+            try:
+                raw = json.loads(raw)
+            except ValueError:
+                raw = None
+        template = raw.get('template') if isinstance(raw, dict) else None
+        template = template if isinstance(template, dict) else (raw or {})
+        if not isinstance(phone, str) or not re.fullmatch(r'1[3-9][0-9]{9}', phone):
+            return jsonify(error='请输入正确的 11 位手机号。'), 400
+        if not isinstance(name, str) or len(name.strip()) > 40:
+            return jsonify(error='账号备注最多 40 个字。'), 400
+        if isinstance(raw, dict) and isinstance(raw.get('phone'), str) and raw['phone'] != phone:
+            return jsonify(error='设备档案属于另一个手机号，请确认粘贴的是本账号的档案。'), 400
+        xk = (raw.get('xk') or template.get('xk')) if isinstance(raw, dict) else None
+        if not isinstance(xk, str) or not xk.strip():
+            return jsonify(error='请粘贴手机设备档案：cmcc_session_<手机号>.json 全文，或抓包工具里那条 autoLogin 请求（需要 xk）。'), 400
+        device = {key:str(template[key]) for key in DEVICE_ENVELOPE_KEYS if template.get(key) not in (None, '')}
+        device['xk'] = xk.strip()
+        if isinstance(raw.get('url'), str) and raw['url'].rstrip('/').endswith('/autoLogin'):
+            device['autoLoginPath'] = urlsplit(raw['url']).path
+        current = coordinator.account()
+        held_lock = coordinator.login_operation_lock(current, True)
+        if not held_lock.acquire(blocking=False):
+            return jsonify(error='正在登录或接收回复，请稍候。'), 409
+        try:
+            with unified.phone_lock(phone):
+                saved = unified.get(phone)
+                if saved is not None and saved.status != 'login_required':
+                    unified.rotate_credentials(phone, expected_revision=saved.credential_revision,
+                                               cookie=saved.cookie,
+                                               app_context={'device':device, 'xk':device['xk']})
+                    return jsonify(account=unified.get(phone).public(), message='该账号已在账号池中，已更新手机设备档案。')
+                flow = coordinator.new_login_session()
+                flow.phone = phone
+                flow.device, flow.xk = device, device['xk']
+                cookie = flow.auto_login()
+                token = ''
+                if features.enabled('lingxi'):
+                    with feature_scope(FeatureLease(features, 'lingxi')):
+                        token = coordinator.exchange_cookie(cookie)
+                        coordinator.verify_token(token)
+                saved = unified.remember(phone, cookie, dict(flow.user_info), token, name.strip(),
+                                         app_context=flow.export_context())
+                app.extensions['session_maintenance'].due.pop(saved.id, None)
+            coordinator.notify_login_restored(saved.id)
+            return jsonify(account=saved.public(), message='已按手机设备身份建立登录，未发送短信，手机 APP 不受影响。')
+        except AppLoginError as exc:
+            return jsonify(error=str(exc), code=exc.code, retry_after=exc.retry_after), 400
+        except LingxiError as exc:
+            return jsonify(error=str(exc)), 400
+        except RequestException:
+            return jsonify(error='连接登录验证服务失败，请稍后重试。'), 502
         finally:
             held_lock.release()
 

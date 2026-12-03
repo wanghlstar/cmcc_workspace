@@ -2,6 +2,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
+import workspace.accounts.login as login_module
 from workspace.accounts.login import (AUTO_LOGIN_PATH, REFRESH_PATH, SEND_SMS_PATH, AppLoginError,
                                       AppLoginSession, INIT_PATH)
 
@@ -21,6 +22,9 @@ DEVICE = {'ak': 'F4AA34B89513F0D087CA0EF11A3277469DC74905', 'cid': 'phone-cid', 
 
 
 class DeviceIdentityTests(unittest.TestCase):
+    def setUp(self):
+        login_module._AUTO_LOGIN_CACHE.clear()
+
     def flow(self, **kwargs):
         return AppLoginSession(phone=PHONE, xk='phone-xk', device=dict(DEVICE), **kwargs)
 
@@ -95,6 +99,35 @@ class DeviceIdentityTests(unittest.TestCase):
         self.assertIn('JSESSIONID=fresh', flow.refresh())
         self.assertEqual([item.args[0] for item in flow.call.call_args_list], [REFRESH_PATH, AUTO_LOGIN_PATH])
 
+    def test_a_re_signing_result_is_reused_for_a_minute_instead_of_hitting_the_gateway(self):
+        first = self.flow()
+        first.call = Mock(return_value=(200, {'retCode': '000000',
+                                              'rspBody': {'cookie': 'JSESSIONID=fresh; UID=u'}}, {}))
+        self.assertIn('JSESSIONID=fresh', first.auto_login())
+
+        second = self.flow()
+        second.call = Mock()
+        self.assertIn('JSESSIONID=fresh', second.auto_login())
+        second.call.assert_not_called()
+
+        login_module._AUTO_LOGIN_CACHE[PHONE] = (time.time() - login_module.AUTO_LOGIN_REUSE_SECONDS - 1,
+                                                 'JSESSIONID=stale')
+        third = self.flow()
+        third.call = Mock(return_value=(200, {'retCode': '000000', 'rspBody': {'cookie': 'JSESSIONID=newer'}}, {}))
+        self.assertIn('JSESSIONID=newer', third.auto_login())
+        third.call.assert_called_once()
+
+    def test_a_dead_session_drops_the_cached_cookie_before_re_signing(self):
+        flow = self.flow(cookie='JSESSIONID=old; UID=u')
+        login_module._AUTO_LOGIN_CACHE[PHONE] = (time.time(), 'JSESSIONID=old; UID=u')
+        def response(path, body):
+            if path == REFRESH_PATH:
+                return 200, {'retCode': '410000'}, {}
+            return 200, {'retCode': '000000', 'rspBody': {'cookie': 'JSESSIONID=fresh'}}, {}
+        flow.call = Mock(side_effect=response)
+        self.assertIn('JSESSIONID=fresh', flow.refresh())
+        self.assertEqual([item.args[0] for item in flow.call.call_args_list], [REFRESH_PATH, AUTO_LOGIN_PATH])
+
     def test_expired_session_prefers_re_signing_over_replaying_the_refresh_token(self):
         flow = self.flow(cookie='JSESSIONID=old; UID=u', refresh_token='stale-refresh')
         def response(path, body):
@@ -133,6 +166,9 @@ class DeviceIdentityTests(unittest.TestCase):
 
 
 class DeviceSummaryTests(unittest.TestCase):
+    def setUp(self):
+        login_module._AUTO_LOGIN_CACHE.clear()
+
     def test_public_exposes_a_masked_device_summary(self):
         from workspace.accounts.pool import SavedLogin
         imported = SavedLogin('a' * 32, PHONE, 'JSESSIONID=x', {}, '',
@@ -146,6 +182,7 @@ class DeviceSummaryTests(unittest.TestCase):
 
 class DeviceLoginRouteTests(unittest.TestCase):
     def setUp(self):
+        login_module._AUTO_LOGIN_CACHE.clear()
         from workspace_test_support import create_app
         self.app = create_app()
         self.app.testing = True

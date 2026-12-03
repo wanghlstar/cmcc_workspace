@@ -52,6 +52,9 @@ DEVICE_ENVELOPE_KEYS = ('ak', 'cid', 'ctid', 'cv', 'en', 'imei', 'nt', 'sb', 'sn
 REFRESH_PATH = "/biz-orange/DN/refreshSession"
 AUTH_REFRESH_PATH = "/biz-orange/LN/newuamauthlogin/login"
 SMS_COOLDOWN_SECONDS = 60
+AUTO_LOGIN_REUSE_SECONDS = 60
+# 现签结果按号码复用一小段时间：误连点、多个模块同时要凭据时不必重复打官方接口
+_AUTO_LOGIN_CACHE: dict[str, tuple[float, str]] = {}
 SMS_VALID_SECONDS = 600
 SLIDER_REQUIRED_CODE = '214100'
 LOGIN_CAPTCHA_APP_ID = '02aecbb71abe2113e42a602056797e09'
@@ -314,6 +317,10 @@ class AppLoginSession:
         """用已有设备身份现签一张新会话：不发送短信，也不新建官方设备。"""
         if not self.phone or self.xk in ('null', '', None):
             raise AppCredentialError('该账号缺少设备身份，请先导入手机设备档案。', login_required=True)
+        cached = _AUTO_LOGIN_CACHE.get(self.phone)
+        if cached and time.time() - cached[0] < AUTO_LOGIN_REUSE_SECONDS:
+            self.cookie = cached[1]
+            return self.cookie
         previous, self.cookie = self.cookie, 'JSESSIONID=import-device-placeholder; UID=placeholder'
         try:
             _, value, _ = self.call(self.device.get('autoLoginPath') or AUTO_LOGIN_PATH, {
@@ -331,6 +338,7 @@ class AppLoginSession:
         self.capture_profile(value)
         self.app_authenticated = True
         self.refreshed_at = time.time()
+        _AUTO_LOGIN_CACHE[self.phone] = (self.refreshed_at, self.cookie)
         return self.cookie
 
     def refresh(self, *, force_identity=False):
@@ -346,6 +354,8 @@ class AppLoginSession:
                 self.initialize()
             _, value, _ = self.call(REFRESH_PATH, {'cellNum':self.phone})
             code = str(value.get('retCode','unknown'))
+            if code == '410000':
+                _AUTO_LOGIN_CACHE.pop(self.phone, None)
             if code == '410000' or force_identity and code == '000000':
                 if (code == '410000' and self.xk not in ('null', '', None)
                         and (self.device or not self.refresh_token)):

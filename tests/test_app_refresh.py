@@ -15,6 +15,10 @@ from recharge.scheduler import ClaimScheduler
 
 
 class RefreshProtocolTests(unittest.TestCase):
+    def setUp(self):
+        from workspace.accounts import login as login_module
+        login_module._RESIGN_BLOCKED.clear()
+
     def flow(self, **kwargs):
         return AppLoginSession(cookie='JSESSIONID=old; UID=u; ticketID=t; SessionType=1',
                                phone='19900000001',xk='unit-xk',**kwargs)
@@ -30,6 +34,7 @@ class RefreshProtocolTests(unittest.TestCase):
         flow=self.flow(refresh_token='old-refresh')
         def response(path,body):
             if path==REFRESH_PATH:return 200,{'retCode':'410000'},{}
+            if path==AUTO_LOGIN_PATH:return 200,{'retCode':'420000'},{}
             self.assertEqual(path,AUTH_REFRESH_PATH)
             self.assertEqual(body['refreshToken'],'old-refresh')
             self.assertEqual(body['sendSmsFlag'],'0')
@@ -39,7 +44,7 @@ class RefreshProtocolTests(unittest.TestCase):
                           'refreshToken':'new-refresh','validityTerm':123456,'provinceCode':'100'}},{}
         flow.call=Mock(side_effect=response)
         flow.refresh()
-        self.assertEqual(flow.call.call_count,2)
+        self.assertEqual(flow.call.call_count,3)
         self.assertIn('JSESSIONID=new',flow.cookie)
         self.assertIn('ticketID=t',flow.cookie)
         context=flow.export_context()
@@ -54,13 +59,14 @@ class RefreshProtocolTests(unittest.TestCase):
         flow=self.flow(refresh_token='existing-refresh')
         def response(path,body):
             if path==REFRESH_PATH:return 200,{'retCode':'000000'},{}
+            if path==AUTO_LOGIN_PATH:return 200,{'retCode':'420000'},{}
             self.assertEqual(path,AUTH_REFRESH_PATH)
             self.assertEqual(body['sendSmsFlag'],'0')
             self.assertEqual(body['refreshToken'],'existing-refresh')
             return 200,{'retCode':'000000','rspBody':{'cookie':'JSESSIONID=new; UID=fresh-uid','refreshToken':'next-refresh'}},{}
         flow.call=Mock(side_effect=response)
         flow.refresh(force_identity=True)
-        self.assertEqual(flow.call.call_count,2)
+        self.assertEqual(flow.call.call_count,3)
         self.assertIn('UID=fresh-uid',flow.cookie)
         self.assertEqual(flow.refresh_token,'next-refresh')
 
@@ -141,6 +147,8 @@ class RefreshProtocolTests(unittest.TestCase):
             if path == REFRESH_PATH:
                 session.cookies['JSESSIONID'] = 'expired-refresh-cookie'
                 return json.dumps({'retCode': '410000'}), ['JSESSIONID=expired-refresh-cookie; Path=/']
+            if path == AUTO_LOGIN_PATH:
+                return json.dumps({'retCode': '420000'}), []
             if path == AUTH_REFRESH_PATH:
                 return json.dumps({'retCode': '000000', 'rspBody': {
                     'cookie': 'JSESSIONID=renewed', 'refreshToken': 'next-refresh'}}), ['JSESSIONID=renewed; Path=/']
@@ -156,14 +164,15 @@ class RefreshProtocolTests(unittest.TestCase):
         self.assertEqual(len(created), 1)
         self.assertTrue(created[0].closed)
         self.assertIsNone(flow.transport)
-        self.assertEqual([path for path, _, _ in created[0].calls], [INIT_PATH, REFRESH_PATH, AUTH_REFRESH_PATH])
+        self.assertEqual([path for path, _, _ in created[0].calls],
+                         [INIT_PATH, REFRESH_PATH, AUTO_LOGIN_PATH, AUTH_REFRESH_PATH])
 
         _, refresh_headers, refresh_jar = created[0].calls[1]
         self.assertEqual(refresh_jar, {})
         self.assertEqual(refresh_headers['Cookie'], original_cookie)
         self.assertNotIn('anon-init-cookie', refresh_headers['Cookie'])
 
-        _, auth_headers, auth_jar = created[0].calls[2]
+        _, auth_headers, auth_jar = created[0].calls[3]
         self.assertEqual(auth_jar, {})
         self.assertEqual(auth_headers['Cookie'], original_cookie)
         self.assertNotIn('expired-refresh-cookie', auth_headers['Cookie'])

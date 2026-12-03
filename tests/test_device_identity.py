@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import workspace.accounts.login as login_module
-from workspace.accounts.login import (AUTO_LOGIN_PATH, REFRESH_PATH, SEND_SMS_PATH,
+from workspace.accounts.login import (AUTH_REFRESH_PATH, AUTO_LOGIN_PATH, REFRESH_PATH, SEND_SMS_PATH,
                                       AppCredentialError, AppLoginError, AppLoginSession, INIT_PATH)
 
 PHONE = '19900000001'
@@ -24,6 +24,7 @@ DEVICE = {'ak': 'F4AA34B89513F0D087CA0EF11A3277469DC74905', 'cid': 'phone-cid', 
 class DeviceIdentityTests(unittest.TestCase):
     def setUp(self):
         login_module._AUTO_LOGIN_CACHE.clear()
+        login_module._RESIGN_BLOCKED.clear()
 
     def flow(self, **kwargs):
         return AppLoginSession(phone=PHONE, xk='phone-xk', device=dict(DEVICE), **kwargs)
@@ -105,6 +106,24 @@ class DeviceIdentityTests(unittest.TestCase):
             flow.refresh()
         self.assertNotIsInstance(raised.exception, AppCredentialError)
         self.assertEqual(raised.exception.code, '233031')
+
+    def test_rejected_device_falls_back_to_token_renewal_and_stops_retrying_for_a_while(self):
+        flow = self.flow(cookie='JSESSIONID=old; UID=u', refresh_token='rt')
+        calls = []
+        def response(path, body):
+            calls.append(path)
+            if path == REFRESH_PATH:
+                return 200, {'retCode': '410000'}, {}
+            if path == AUTO_LOGIN_PATH:
+                return 200, {'retCode': '420000'}, {}
+            return 200, {'retCode': '000000', 'rspBody': {'cookie': 'JSESSIONID=renewed'}}, {}
+        flow.call = Mock(side_effect=response)
+        self.assertIn('JSESSIONID=renewed', flow.refresh())
+        self.assertEqual(calls, [REFRESH_PATH, AUTO_LOGIN_PATH, AUTH_REFRESH_PATH])
+
+        calls.clear()
+        self.assertIn('JSESSIONID=renewed', flow.refresh())
+        self.assertEqual(calls, [REFRESH_PATH, AUTH_REFRESH_PATH])
 
     def test_sms_login_fixes_this_device_identity_so_it_can_re_sign_later(self):
         flow = AppLoginSession(phone=PHONE, xk='machine-xk')

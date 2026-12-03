@@ -156,7 +156,8 @@ class AppLoginTests(unittest.TestCase):
             with self.assertRaises(AppCredentialError) as error:flow.refresh(force_identity=True)
         self.assertTrue(error.exception.login_required)
         self.assertEqual(error.exception.code,'410000')
-        self.assertEqual(call.call_count,2)
+        # 现签（设备身份）+ 凭证续期各一次，都不发短信
+        self.assertEqual(call.call_count,3)
         sms.assert_not_called()
 
 

@@ -35,6 +35,7 @@ EXPECTED_URL_RULES = (
     ('/_ui/p0-sandbox', 'ui_p0_sandbox', ('GET',)),
     ('/access', 'access_page', ('GET',)),
     ('/accounts', 'account_center', ('GET',)),
+    ('/activities/assess/static/<path:filename>', 'assess.static', ('GET',)),
     ('/activities/cloud-tasks/static/<path:filename>', 'cloud_tasks.static', ('GET',)),
     ('/activities/daily-gold/static/<path:filename>', 'daily_gold.static', ('GET',)),
     ('/activities/lingxi-kouling/static/<path:filename>', 'lingxi_kouling.static', ('GET',)),
@@ -45,6 +46,9 @@ EXPECTED_URL_RULES = (
     ('/api/access/logout', 'access_logout', ('POST',)),
     ('/api/access/password', 'access_password', ('POST',)),
     ('/api/access/status', 'access_status', ('GET',)),
+    ('/api/assess/run', 'assess.run', ('POST',)),
+    ('/api/assess/settings', 'assess.settings', ('POST',)),
+    ('/api/assess/status', 'assess.status', ('GET',)),
     ('/api/automation', 'automation_switches', ('GET',)),
     ('/api/automation/switch', 'automation_switch', ('POST',)),
     ('/api/bills/accounts', 'bills_accounts', ('GET',)),
@@ -188,6 +192,7 @@ EXPECTED_URL_RULES = (
     ('/api/updates', 'updates_status', ('GET',)),
     ('/api/updates/check', 'updates_check', ('POST',)),
     ('/api/usage/query', 'usage_query', ('GET',)),
+    ('/assess', 'assess.page', ('GET',)),
     ('/bills', 'bills_page', ('GET',)),
     ('/checkin', 'checkin_page', ('GET',)),
     ('/checkin/wechat', 'wechat_checkin.page', ('GET',)),
@@ -333,7 +338,7 @@ class RM27BackendModularizationTests(unittest.TestCase):
                 for rule in app.url_map.iter_rules()
             )
         )
-        self.assertEqual(len(actual_rules), 180)
+        self.assertEqual(len(actual_rules), 185)
         self.assertEqual(actual_rules, EXPECTED_URL_RULES)
 
         actual_extensions = tuple(sorted(app.extensions.keys()))

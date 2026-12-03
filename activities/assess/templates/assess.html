@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>评价有礼 · 本地工具台</title><link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/static/portal.css"><link rel="stylesheet" href="/static/workspace.css">
+  <link rel="stylesheet" href="/activities/assess/static/assess.css">
+  <script src="/activities/assess/static/assess.js" defer></script>
+  <link rel="stylesheet" href="/static/mobile.css?v=mobile-1">
+  {% include 'theme_head.html' %}
+</head>
+<body class="workspace-app" data-workspace="assess">
+<main class="portal-shell assess-shell">
+  <header class="assess-heading">
+    <div>
+      <p class="assess-period"><span class="assess-limited">限时活动</span><span id="assess-period">活动至 2026-12-31</span></p>
+      <h1>评价有礼</h1>
+      <p class="muted">每周满分评价一次得 10 评价币，余额够就自动兑换话费券；每月限兑 4 次。</p>
+    </div>
+    <div class="assess-heading-actions">
+      <button id="assess-refresh" class="portal-quiet" type="button">刷新</button>
+      <button id="assess-configure" class="portal-secondary" type="button">自动设置</button>
+    </div>
+  </header>
+  <p id="assess-warning" class="portal-feedback" role="status" hidden></p>
+  <p id="assess-feedback" class="portal-feedback" role="status" hidden></p>
+  <section class="assess-panel">
+    <div class="assess-toolbar">
+      <h2>共享账号 <span id="assess-total">—</span></h2>
+      <span id="assess-auto-summary" class="muted">所有有效账号自动参与，新增或恢复登录后自动纳入。</span>
+    </div>
+    <div class="assess-table-wrap">
+      <table class="assess-table" aria-label="评价有礼账号状态">
+        <thead><tr><th scope="col">账号</th><th scope="col">本周</th><th scope="col">评价币</th><th scope="col">最近结果</th><th scope="col">操作</th></tr></thead>
+        <tbody id="assess-accounts"><tr><td colspan="5" class="assess-empty">正在读取各账号状态…</td></tr></tbody>
+      </table>
+    </div>
+    <p id="assess-sync" class="assess-footer muted">北京时间</p>
+  </section>
+  <details class="assess-rules"><summary>活动规则</summary><p id="assess-rules-text"></p></details>
+</main>
+<dialog id="assess-settings" aria-labelledby="assess-settings-title"><form id="assess-settings-form">
+  <div class="assess-dialog-heading"><h2 id="assess-settings-title">自动评价设置</h2><button id="assess-settings-close" class="portal-quiet" type="button" aria-label="关闭">×</button></div>
+  <label class="assess-toggle"><span><strong>每日自动评价与兑换</strong><small>晚启动或账号恢复登录后，补做当天尚未完成的评价。</small></span><input id="assess-enabled" type="checkbox" role="switch" checked></label>
+  <div class="assess-field"><label for="assess-start-time">每日开始时间 <small>北京时间</small></label><input id="assess-start-time" type="time" value="09:20" required></div>
+  <p class="muted">已完成的评价不会重复提交；余额不足时先攒币，不会误兑。</p>
+  <p id="assess-settings-error" class="portal-feedback" role="alert" hidden></p>
+  <div class="assess-dialog-actions"><button id="assess-settings-cancel" class="portal-quiet" type="button">取消</button><button id="assess-settings-save" class="portal-primary" type="submit">保存设置</button></div>
+</form></dialog>
+</body>
+</html>

@@ -375,7 +375,7 @@ class AppLoginSession:
                         and (self.device or not self.refresh_token)):
                     # 会话被超时、或被手机重新登录作废：就地按设备身份现签。
                     # 不走凭证登录、不发短信，所以不会反过来把手机的活会话顶掉。
-                    return self.auto_login()
+                    return self.re_sign()
                 if not self.refresh_token:
                     message = '账号缺少身份续期凭据，请重新验证一次。' if force_identity and code == '000000' else '旧 APP 会话已超时，且旧版记录缺少续期凭据，请重新验证一次。'
                     raise AppCredentialError(message, code=code, login_required=True)

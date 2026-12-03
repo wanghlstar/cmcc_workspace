@@ -442,7 +442,7 @@ class LogoutAllSixPersistenceDomainsTests(unittest.TestCase):
 
         # Now log out account B (on 'default') and assert 'default' is unbound cleanly with managed job removed.
         resp_b = client2.post('/api/logins/logout', json={'id': id_b})
-        self.assertEqual(resp_b.status_code, 200)
+        self.assertEqual(resp_b.status_code, 200, resp_b.get_json())
         final_accounts = storage2.load_accounts()
         self.assertEqual(len(final_accounts), 1)
         self.assertEqual(final_accounts[0]['id'], 'default')

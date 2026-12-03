@@ -45,6 +45,8 @@ COPY static ./static
 COPY --from=web-build /static/ui ./static/ui
 COPY recharge ./recharge
 COPY activities ./activities
+# 运维诊断脚本（只读，例如 build_tools/diag_app_session.py）
+COPY build_tools ./build_tools
 USER 10001:10001
 VOLUME ["/data"]
 EXPOSE 5500

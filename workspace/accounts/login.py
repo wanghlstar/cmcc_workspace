@@ -296,6 +296,20 @@ class AppLoginSession:
         self.initialized_at = time.monotonic()
         return value
 
+    def adopt_device_identity(self):
+        """登录成功后固化这台设备自己的指纹：以后掉线就地现签，不再走凭证登录顶掉手机。"""
+        if self.device or self.xk in ('null', '', None):
+            return
+        envelope = self.envelope({})
+        self.device = {key:envelope[key] for key in DEVICE_ENVELOPE_KEYS
+                       if key in ('ak', 'cid', 'ctid', 'cv', 'en', 'imei', 'nt', 'sb', 'sn', 'sp', 'st', 'sv', 'xc')
+                       and envelope.get(key) not in (None, '')}
+        self.device.update({'xk':self.xk, 'tel':self.phone})
+        if self.user_info.get('provinceCode'):
+            self.device['prov'] = str(self.user_info['provinceCode'])
+        if self.user_info.get('cityCode'):
+            self.device['city'] = str(self.user_info['cityCode'])
+
     def auto_login(self):
         """用已有设备身份现签一张新会话：不发送短信，也不新建官方设备。"""
         if not self.phone or self.xk in ('null', '', None):
@@ -333,9 +347,10 @@ class AppLoginSession:
             _, value, _ = self.call(REFRESH_PATH, {'cellNum':self.phone})
             code = str(value.get('retCode','unknown'))
             if code == '410000' or force_identity and code == '000000':
-                if code == '410000' and self.device and self.xk not in ('null', '', None):
-                    # 会话被超时或被手机重新登录作废：就地按设备档案现签。
-                    # 不发送凭证登录、不发短信，所以不会反过来把手机的活会话顶掉。
+                if (code == '410000' and self.xk not in ('null', '', None)
+                        and (self.device or not self.refresh_token)):
+                    # 会话被超时、或被手机重新登录作废：就地按设备身份现签。
+                    # 不走凭证登录、不发短信，所以不会反过来把手机的活会话顶掉。
                     return self.auto_login()
                 if not self.refresh_token:
                     message = '账号缺少身份续期凭据，请重新验证一次。' if force_identity and code == '000000' else '旧 APP 会话已超时，且旧版记录缺少续期凭据，请重新验证一次。'
@@ -465,5 +480,6 @@ class AppLoginSession:
             raise AppLoginError("登录响应缺少 APP 会话，无法连接灵犀。")
         self.app_authenticated = True
         self.capture_profile(value)
+        self.adopt_device_identity()
         self.refreshed_at = time.time()
         return self.cookie

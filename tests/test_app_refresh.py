@@ -4,7 +4,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from workspace.accounts.login import (AppLoginSession, AppLoginError, AppCredentialError,
-                       REFRESH_PATH, AUTH_REFRESH_PATH, INIT_PATH, SEND_SMS_PATH, merge_app_cookie)
+                       REFRESH_PATH, AUTH_REFRESH_PATH, INIT_PATH, SEND_SMS_PATH, AUTO_LOGIN_PATH,
+                       merge_app_cookie)
 from workspace_test_support import create_app
 from workspace.accounts.pool import SessionMaintenance, UnifiedLogins
 from features.lingxi.client import LingxiError
@@ -63,11 +64,12 @@ class RefreshProtocolTests(unittest.TestCase):
         self.assertIn('UID=fresh-uid',flow.cookie)
         self.assertEqual(flow.refresh_token,'next-refresh')
 
-    def test_missing_legacy_token_after_confirmed_timeout_does_not_send_sms(self):
+    def test_missing_legacy_token_after_confirmed_timeout_re_signs_without_sms(self):
         flow=self.flow();flow.call=Mock(return_value=(200,{'retCode':'410000'},{}))
-        with self.assertRaises(AppCredentialError) as error:flow.refresh()
-        self.assertTrue(error.exception.login_required)
-        self.assertEqual(flow.call.call_count,1)
+        with self.assertRaises(AppLoginError):flow.refresh()
+        paths=[item.args[0] for item in flow.call.call_args_list]
+        self.assertEqual(paths,[REFRESH_PATH,AUTO_LOGIN_PATH])
+        self.assertNotIn(SEND_SMS_PATH,paths)
 
     def test_provider_termination_and_transient_errors_are_distinguished(self):
         for code,required in [('420000',True),('220230',True),('400007',True),('500000',False),('weird',False)]:
@@ -181,7 +183,7 @@ class RefreshProtocolTests(unittest.TestCase):
         flow = self.flow(app_authenticated=True)
         flow.xk = 'null'
         with patch('workspace.accounts.login.requests.Session', side_effect=factory):
-            with self.assertRaises(AppCredentialError):
+            with self.assertRaises(AppLoginError):
                 flow.refresh()
         self.assertEqual(len(created), 1)
         self.assertTrue(created[0].closed)

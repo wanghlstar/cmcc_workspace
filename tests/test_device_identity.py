@@ -1,7 +1,8 @@
+import time
 import unittest
 from unittest.mock import Mock, patch
 
-from workspace.accounts.login import (AUTO_LOGIN_PATH, SEND_SMS_PATH, AppLoginError,
+from workspace.accounts.login import (AUTO_LOGIN_PATH, REFRESH_PATH, SEND_SMS_PATH, AppLoginError,
                                       AppLoginSession, INIT_PATH)
 
 PHONE = '19900000001'
@@ -70,6 +71,29 @@ class DeviceIdentityTests(unittest.TestCase):
         self.assertEqual(rebuilt.device, DEVICE)
         self.assertEqual(rebuilt.xk, 'phone-xk')
         self.assertEqual(rebuilt.refresh_token, 'new-refresh')
+
+    def test_sms_login_fixes_this_device_identity_so_it_can_re_sign_later(self):
+        flow = AppLoginSession(phone=PHONE, xk='machine-xk')
+        flow.sms_sent_at = time.monotonic()
+        def response(path, body):
+            self.assertEqual(path, '/biz-orange/LN/uamsmscode/login')
+            flow.cookie = 'JSESSIONID=live; UID=u'
+            return 200, {'retCode': '000000', 'rspBody': {'cookie': 'JSESSIONID=live; UID=u',
+                          'refreshToken': 'rt', 'provinceCode': '851', 'cityCode': '0853'}}, {}
+        flow.call = Mock(side_effect=response)
+        flow.login(PHONE, '123456')
+
+        self.assertEqual(flow.device['xk'], 'machine-xk')
+        self.assertEqual(flow.device['tel'], PHONE)
+        self.assertEqual((flow.device['prov'], flow.device['city']), ('851', '0853'))
+        self.assertTrue(flow.device['cid'])
+
+        # 手机重新登录把这条会话作废后：现签恢复，不再用 refreshToken 走凭证登录顶回去
+        flow.call = Mock(side_effect=lambda path, body: (
+            200, {'retCode': '410000'} if path == REFRESH_PATH
+            else {'retCode': '000000', 'rspBody': {'cookie': 'JSESSIONID=fresh'}}, {}))
+        self.assertIn('JSESSIONID=fresh', flow.refresh())
+        self.assertEqual([item.args[0] for item in flow.call.call_args_list], [REFRESH_PATH, AUTO_LOGIN_PATH])
 
     def test_expired_session_prefers_re_signing_over_replaying_the_refresh_token(self):
         flow = self.flow(cookie='JSESSIONID=old; UID=u', refresh_token='stale-refresh')

@@ -84,6 +84,14 @@ export function sendReloginSms(payload: {
   return apiRequest<SmsSendResponse>('/api/logins/relogin/sms', { body: payload });
 }
 
+export function submitDeviceLogin(payload: {
+  phone: string;
+  name: string;
+  device: string;
+}): Promise<LoginActionResponse> {
+  return apiRequest<LoginActionResponse>('/api/logins/auto', { body: payload });
+}
+
 export function submitLogin(payload: {
   phone: string;
   name: string;

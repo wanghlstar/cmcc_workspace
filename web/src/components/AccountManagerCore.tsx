@@ -152,6 +152,9 @@ export function AccountManagerCore({
           canSendHighlight={loginFlow.canSendHighlight}
           submitLabel={loginFlow.submitLabel}
           feedback={feedback}
+          deviceProfile={loginFlow.deviceProfile}
+          onDeviceProfileChange={loginFlow.setDeviceProfile}
+          onDeviceLogin={() => void loginFlow.handleDeviceLogin()}
           onPhoneChange={loginFlow.handlePhoneChange}
           onRemarkChange={loginFlow.setRemark}
           onCodeChange={loginFlow.handleCodeChange}

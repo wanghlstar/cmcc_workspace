@@ -28,6 +28,51 @@ describe('P2: AccountManagerCore and InformationPage', () => {
     vi.restoreAllMocks();
   });
 
+  it('AccountManagerCore imports a phone device profile and logs in without SMS', async () => {
+    const autoCalls: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      if (url === '/api/logins') {
+        return jsonResponse({ accounts: [], active_id: '', storage: 'sqlite', warning: '' });
+      }
+      if (url === '/api/logins/auto') {
+        autoCalls.push(body);
+        return jsonResponse({
+          account: {
+            id: 'acc-9',
+            name: '',
+            phone_masked: '136****8927',
+            logged_in: true,
+            status: 'active',
+          },
+          message: '已按手机设备身份建立登录，未发送短信，手机 APP 不受影响。',
+        });
+      }
+      return jsonResponse({});
+    });
+
+    const onLoginSuccess = vi.fn();
+    render(
+      <WorkspaceProviders nonce="p2-test-nonce" motion={false}>
+        <AccountManagerCore onLoginSuccess={onLoginSuccess} />
+      </WorkspaceProviders>,
+    );
+
+    fireEvent.change(await screen.findByPlaceholderText('输入 11 位中国移动手机号'), {
+      target: { value: '13698528927' },
+    });
+    fireEvent.click(screen.getByText(/用手机设备档案登录/));
+    const profile = '{"phone":"13698528927","xk":"unit-xk"}';
+    fireEvent.change(screen.getByPlaceholderText(/粘贴 cmcc_session_/), { target: { value: profile } });
+    fireEvent.click(screen.getByText('无短信登录').closest('button')!);
+
+    await waitFor(() => expect(autoCalls).toHaveLength(1));
+    expect(autoCalls[0]).toMatchObject({ phone: '13698528927', device: profile });
+    expect(await screen.findByText(/未发送短信/)).toBeInTheDocument();
+    expect(onLoginSuccess).toHaveBeenCalled();
+  });
+
   it('AccountManagerCore handles SMS login, 214100 slider challenge postMessage, and submission', async () => {
     const loginCalls: Array<Record<string, unknown>> = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {

@@ -1,5 +1,6 @@
 import {
   CheckCircleFilled,
+  ImportOutlined,
   KeyOutlined,
   LoginOutlined,
   MobileOutlined,
@@ -9,6 +10,7 @@ import {
   UserAddOutlined,
 } from '@ant-design/icons';
 import { Alert, Button, Card, Flex, Input, Typography, theme as antdTheme } from 'antd';
+import { useState } from 'react';
 import type { RefObject } from 'react';
 import type { AccountPublic } from '../../api/types';
 import { LoginCaptchaFrame } from '../LoginCaptchaFrame';
@@ -36,6 +38,9 @@ export interface AccountLoginFormProps {
   canSendHighlight: boolean;
   submitLabel: string;
   feedback: FeedbackNotice | null;
+  deviceProfile: string;
+  onDeviceProfileChange: (value: string) => void;
+  onDeviceLogin: () => void;
   onPhoneChange: (raw: string) => void;
   onRemarkChange: (value: string) => void;
   onCodeChange: (raw: string) => void;
@@ -65,6 +70,9 @@ export function AccountLoginForm({
   canSendHighlight,
   submitLabel,
   feedback,
+  deviceProfile,
+  onDeviceProfileChange,
+  onDeviceLogin,
   onPhoneChange,
   onRemarkChange,
   onCodeChange,
@@ -76,6 +84,7 @@ export function AccountLoginForm({
   onDismissFeedback,
 }: AccountLoginFormProps) {
   const { token } = antdTheme.useToken();
+  const [deviceOpen, setDeviceOpen] = useState(false);
 
   return (
     <div ref={cardRef} className={embedded ? undefined : 'ws-acct-login-sticky'}>
@@ -276,6 +285,41 @@ export function AccountLoginForm({
           >
             {submitLabel}
           </Button>
+
+          {!reloginTarget && (
+            <div>
+              <Button
+                type="link"
+                size="small"
+                style={{ paddingInline: 0, height: 'auto', whiteSpace: 'normal', textAlign: 'left' }}
+                icon={<ImportOutlined />}
+                disabled={working}
+                onClick={() => setDeviceOpen((open) => !open)}
+              >
+                {deviceOpen
+                  ? '收起手机设备档案登录'
+                  : '用手机设备档案登录（不发短信，不影响手机 APP）'}
+              </Button>
+              {deviceOpen && (
+                <Flex vertical gap={8} style={{ marginTop: 6 }}>
+                  <Input.TextArea
+                    rows={4}
+                    spellCheck={false}
+                    disabled={working}
+                    placeholder='粘贴 cmcc_session_<手机号>.json 全文：{"phone":"138…","xk":"…","template":{…}}'
+                    value={deviceProfile}
+                    onChange={(event) => onDeviceProfileChange(event.target.value)}
+                  />
+                  <Button block icon={<LoginOutlined />} disabled={working} onClick={onDeviceLogin}>
+                    无短信登录
+                  </Button>
+                  <Text type="secondary" style={{ fontSize: 11.5, lineHeight: '16px' }}>
+                    官方认作手机同一台设备：只续会话、不新建设备，所以不会把手机 APP 挤下线；之后凭据到期也会自动现签，不再需要短信。
+                  </Text>
+                </Flex>
+              )}
+            </div>
+          )}
 
           {feedback && (
             <Alert

@@ -4,6 +4,7 @@ import {
   extractAccountError,
   sendLoginSms,
   sendReloginSms,
+  submitDeviceLogin,
   submitLogin,
   submitRelogin,
 } from '../../api/accounts';
@@ -39,6 +40,7 @@ export function useAccountLoginFlow({
   const [phone, setPhone] = useState('');
   const [remark, setRemark] = useState('');
   const [code, setCode] = useState('');
+  const [deviceProfile, setDeviceProfile] = useState('');
   const [attempts, setAttempts] = useState<Record<string, SmsAttempt>>({});
   const [now, setNow] = useState(() => Date.now());
 
@@ -338,6 +340,36 @@ export function useAccountLoginFlow({
     });
   }, [reloginTarget, phone]);
 
+  const handleDeviceLogin = useCallback(async () => {
+    const target = phone.trim();
+    if (!PHONE_RE.test(target)) {
+      setFeedback({ type: 'error', text: '请先填写 11 位中国移动手机号。' });
+      return;
+    }
+    if (!deviceProfile.trim()) {
+      setFeedback({ type: 'error', text: '请粘贴手机设备档案（cmcc_session_<手机号>.json 全文，需含 xk）。' });
+      return;
+    }
+    await runAction(async () => {
+      setFeedback({ type: 'info', text: '正在按手机设备身份建立登录，不会发送短信…' });
+      const result = await submitDeviceLogin({
+        phone: target,
+        name: remark.trim(),
+        device: deviceProfile.trim(),
+      });
+      setDeviceProfile('');
+      setPhone('');
+      setRemark('');
+      setFeedback({
+        type: 'success',
+        text: result.message || '已按手机设备身份建立登录，手机 APP 不受影响。',
+      });
+      publishAccountsChanged();
+      if (result.account) onLoginSuccessRef.current?.(result.account);
+      await refreshPool();
+    });
+  }, [phone, remark, deviceProfile, runAction, refreshPool, setFeedback, onLoginSuccessRef]);
+
   const handleCancelRelogin = useCallback(() => {
     const prevId = reloginTarget?.id ?? '';
     setReloginTarget(null);
@@ -374,6 +406,9 @@ export function useAccountLoginFlow({
     phone,
     remark,
     setRemark,
+    deviceProfile,
+    setDeviceProfile,
+    handleDeviceLogin,
     code,
     currentAttempt,
     waitSeconds,

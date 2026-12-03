@@ -57,6 +57,9 @@ AUTO_LOGIN_REUSE_SECONDS = 60
 _AUTO_LOGIN_CACHE: dict[str, tuple[float, str]] = {}
 SMS_VALID_SECONDS = 600
 SLIDER_REQUIRED_CODE = '214100'
+# 会话已不可用的返回码：410000 空闲超时、420000 会话失效（常被手机重新登录顶掉）、
+# 210000 会话已失效、213245 登录已过期。这些都不是"设备身份"失效，可以就地现签。
+SESSION_DEAD_CODES = ('410000', '420000', '210000', '213245')
 LOGIN_CAPTCHA_APP_ID = '02aecbb71abe2113e42a602056797e09'
 SLIDER_REQUIRED_MESSAGE = '中国移动要求完成官方滑块验证（214100，中风险）。请在当前页面手动完成验证后继续登录。'
 
@@ -337,9 +340,20 @@ class AppLoginSession:
             raise AppLoginError('官方未返回 APP 会话，请稍后主动重试。')
         self.capture_profile(value)
         self.app_authenticated = True
+        self.adopt_device_identity()
         self.refreshed_at = time.time()
         _AUTO_LOGIN_CACHE[self.phone] = (self.refreshed_at, self.cookie)
         return self.cookie
+
+    def re_sign(self):
+        """按设备身份就地现签；仍被判失效才要求人工重新验证。"""
+        try:
+            return self.auto_login()
+        except AppLoginError as error:
+            if str(getattr(error, 'code', '')) not in SESSION_DEAD_CODES:
+                raise
+            raise AppCredentialError('账号会话已失效，按设备身份重新签发也未通过（%s），请重新验证一次。'
+                                     % error.code, code=error.code, login_required=True) from error
 
     def refresh(self, *, force_identity=False):
         """APP 90000 keepalive, then bounded token auth after server timeout.
@@ -375,6 +389,11 @@ class AppLoginSession:
                     'refreshToken':self.refresh_token, 'pageUrl':'ZF10000', 'channelId':'1', 'reqSource':'appStart',
                 })
                 code = str(value.get('retCode','unknown'))
+            elif code in SESSION_DEAD_CODES and self.xk not in ('null', '', None):
+                # 会话被官方作废（常见原因：手机重新登录把本会话顶掉）：
+                # 用这台设备的身份就地现签，不做凭证登录、不发短信，就不会反顶手机。
+                _AUTO_LOGIN_CACHE.pop(self.phone, None)
+                return self.re_sign()
         if code != '000000':
             required = code in {'410000','420000','400007','220230','214265','214100','214101','214102'}
             safe_code = code if re.fullmatch(r'[A-Za-z0-9_-]{1,32}',code) else 'unknown'

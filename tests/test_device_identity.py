@@ -3,8 +3,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 import workspace.accounts.login as login_module
-from workspace.accounts.login import (AUTO_LOGIN_PATH, REFRESH_PATH, SEND_SMS_PATH, AppLoginError,
-                                      AppLoginSession, INIT_PATH)
+from workspace.accounts.login import (AUTO_LOGIN_PATH, REFRESH_PATH, SEND_SMS_PATH,
+                                      AppCredentialError, AppLoginError, AppLoginSession, INIT_PATH)
 
 PHONE = '19900000001'
 # 手机端 cmcc_session_<号码>.json 的真实结构（HAR 还原），此处只保留结构与字段
@@ -75,6 +75,36 @@ class DeviceIdentityTests(unittest.TestCase):
         self.assertEqual(rebuilt.device, DEVICE)
         self.assertEqual(rebuilt.xk, 'phone-xk')
         self.assertEqual(rebuilt.refresh_token, 'new-refresh')
+
+    def test_invalidated_session_re_signs_even_without_a_device_profile(self):
+        flow = AppLoginSession(phone=PHONE, xk='saved-xk', cookie='JSESSIONID=old')
+        def response(path, body):
+            if path == REFRESH_PATH:
+                return 200, {'retCode': '420000'}, {}
+            self.assertEqual(path, AUTO_LOGIN_PATH)
+            return 200, {'retCode': '000000', 'rspBody': {'cookie': 'JSESSIONID=fresh'}}, {}
+        flow.call = Mock(side_effect=response)
+        self.assertIn('JSESSIONID=fresh', flow.refresh())
+        self.assertEqual([item.args[0] for item in flow.call.call_args_list], [REFRESH_PATH, AUTO_LOGIN_PATH])
+        self.assertEqual(flow.device['xk'], 'saved-xk')
+
+    def test_re_sign_that_still_needs_verification_asks_for_a_login_once(self):
+        flow = AppLoginSession(phone=PHONE, xk='saved-xk', cookie='JSESSIONID=old')
+        flow.call = Mock(return_value=(200, {'retCode': '420000'}, {}))
+        with self.assertRaises(AppCredentialError) as raised:
+            flow.refresh()
+        self.assertTrue(raised.exception.login_required)
+        self.assertEqual(len(flow.call.call_args_list), 2)
+
+    def test_re_sign_rate_limit_stays_retryable_instead_of_demanding_a_login(self):
+        flow = AppLoginSession(phone=PHONE, xk='saved-xk', cookie='JSESSIONID=old')
+        def response(path, body):
+            return 200, {'retCode': '420000' if path == REFRESH_PATH else '233031'}, {}
+        flow.call = Mock(side_effect=response)
+        with self.assertRaises(AppLoginError) as raised:
+            flow.refresh()
+        self.assertNotIsInstance(raised.exception, AppCredentialError)
+        self.assertEqual(raised.exception.code, '233031')
 
     def test_sms_login_fixes_this_device_identity_so_it_can_re_sign_later(self):
         flow = AppLoginSession(phone=PHONE, xk='machine-xk')

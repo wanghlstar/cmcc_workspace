@@ -8,7 +8,7 @@
 
 支持 Linux 源码运行：安装 Python 3.12+，执行 `python3 -m venv .venv`、`.venv/bin/python -m pip install -r requirements.txt`，再运行 `./start.sh`。无需桌面环境，账号和任务使用 Linux 本地密钥加密保存。安装、监听、数据备份和 systemd 示例见 [Linux 运行说明](docs/LINUX.md)。
 
-支持 Docker／Compose 部署：使用 [docker-compose.yaml](docker-compose.yaml) 直接拉取 GitHub Actions 构建的 `ghcr.io/x-dr/cmcc_workspace:latest`，无需本地构建。账号、加密密钥和任务统一持久化到 `/data`；部署、升级和迁移步骤见 [Docker 部署说明](docs/DOCKER.md)。
+支持 Docker／Compose 部署：默认用 [docker-compose.yaml](docker-compose.yaml) 拉取 GitHub Actions 构建的 `ghcr.io/x-dr/cmcc_workspace:latest`，无需本地构建；有源码也可以 [docker-compose.build.yaml](docker-compose.build.yaml) 本地构建（`docker compose -f docker-compose.build.yaml up -d --build`）。账号、加密密钥和任务统一持久化到 `/data`；部署、升级和迁移步骤见 [Docker 部署说明](docs/DOCKER.md)。
 
 | 方式 | 系统要求 | 启动方法 |
 | --- | --- | --- |

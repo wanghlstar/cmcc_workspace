@@ -1,0 +1,43 @@
+# 本地构建部署：服务器上有源码时用这个，不依赖 GHCR 镜像。
+#
+#   docker compose -f docker-compose.build.yaml up -d --build
+#   docker compose -f docker-compose.build.yaml logs -f --tail=100 lingxi
+#
+# 只拉镜像不构建请用 docker-compose.yaml。
+# 国内网络可先 export 这两个变量再构建（或写进同目录 .env）：
+#   NPM_REGISTRY=https://registry.npmmirror.com
+#   PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+services:
+  lingxi:
+    image: ${LINGXI_IMAGE:-lingxi-workspace:local}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      pull: false
+      args:
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    environment:
+      TZ: Asia/Shanghai
+      LINGXI_DATA_DIR: /data
+      LINGXI_HOST: 0.0.0.0
+      LINGXI_PORT: "5500"
+    ports:
+      - "${LINGXI_BIND_ADDRESS:-0.0.0.0}:${LINGXI_PORT:-5500}:5500"
+    volumes:
+      - lingxi-data:/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  lingxi-data:

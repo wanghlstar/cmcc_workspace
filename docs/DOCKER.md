@@ -1,6 +1,9 @@
 # Docker 部署
 
-使用 [docker-compose.yaml](../docker-compose.yaml) 直接拉取 GitHub Actions 发布到 GHCR 的镜像 `ghcr.io/x-dr/cmcc_workspace:latest`。部署服务器不需要源码、Dockerfile、Python 或 Node.js，也不进行本地构建。
+两种部署方式，任选其一：
+
+- **拉取镜像**（默认）：用 [docker-compose.yaml](../docker-compose.yaml) 直接拉取 GitHub Actions 发布到 GHCR 的镜像 `ghcr.io/x-dr/cmcc_workspace:latest`。部署服务器不需要源码、Dockerfile、Python 或 Node.js。
+- **本地构建**：用 [docker-compose.build.yaml](../docker-compose.build.yaml) 在服务器上从源码构建（见「本地构建」一节），适合改过代码、或拿不到 GHCR 镜像的情况。
 
 镜像同一进程运行网页服务、凭据维护和各模块定时任务，包含 Python 3.13、Node.js 24、Canvas 依赖及固定协议资源，不安装浏览器。业务限制和人工验证要求沿用现有实现。
 
@@ -38,6 +41,35 @@ docker compose -f docker-compose.yaml logs --tail=100 lingxi
 默认发布宿主机 `0.0.0.0:5500`（可通过 `.env` 中 `LINGXI_BIND_ADDRESS=127.0.0.1` 限制为仅本机），访问 `http://127.0.0.1:5500/` 或服务器地址。本机和远程后台均需密码登录，首次进入时按页面提示设置 8～128 位访问密码；已有密码继续使用。密码与登录签名信息随原数据卷保存，重建容器不需要重新设置；未过期的后台登录继续有效。
 
 配置中没有 `build`，普通 `up` 按 `pull_policy: always` 从 GHCR 拉取。仓库原有的 `compose.yaml` 保留为兼容入口，复用同一服务配置；文档统一显式指定 `-f docker-compose.yaml`。
+
+## 本地构建
+
+服务器上放了源码时可以不依赖 GHCR，直接本地构建镜像：
+
+```bash
+git clone <你的仓库地址> cmcc_workspace
+cd cmcc_workspace
+docker compose -f docker-compose.build.yaml up -d --build
+docker compose -f docker-compose.build.yaml ps
+docker compose -f docker-compose.build.yaml logs --tail=100 -f lingxi
+```
+
+- 构建产物是本地标签 `lingxi-workspace:local`（可用 `LINGXI_IMAGE` 改名），只留在本机，不推送任何仓库。
+- 镜像分两段构建：`node:24-bookworm-slim` 里 `npm ci && npm run typecheck && npm run build` 产出前端，再拷进 `python:3.13-slim-bookworm` 运行时；容器内仍是 UID `10001:10001`、监听 `0.0.0.0:5500`。
+- 改完源码重新构建：`docker compose -f docker-compose.build.yaml up -d --build`。数据仍在 `lingxi-data` 数据卷里，重建容器不需要重新设置访问密码。
+- 只改了 Python 代码、镜像未变时，`docker compose -f docker-compose.build.yaml restart lingxi` 即可。
+- 国内网络构建慢，可先换源（或写进同目录 `.env`）：
+
+  ```bash
+  export NPM_REGISTRY=https://registry.npmmirror.com
+  export PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+  docker compose -f docker-compose.build.yaml up -d --build
+  ```
+
+  这两个值由 `Dockerfile` 的 `ARG NPM_REGISTRY` / `ARG PIP_INDEX_URL` 接收，默认是官方源，行为与 CI 构建一致。
+- 本地构建按宿主机架构出镜像（`amd64` 机器出 amd64），不需要交叉编译。
+- 想换回官方镜像：改用 `docker-compose.yaml` 拉取模式，数据卷同名即可复用已有账号和密钥。
+- 构建后可用 `python3 build_tools/smoke_docker.py <镜像名>` 做一次离线冒烟（不联网、用临时卷）。
 
 ## 端口、服务器访问与镜像版本
 

@@ -16,6 +16,8 @@
 !/recharge/**
 !/activities/
 !/activities/**
+!/build_tools/
+!/build_tools/**
 !/web/
 !/web/**
 

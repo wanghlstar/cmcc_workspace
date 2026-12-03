@@ -333,8 +333,9 @@ class AppLoginSession:
             _, value, _ = self.call(REFRESH_PATH, {'cellNum':self.phone})
             code = str(value.get('retCode','unknown'))
             if code == '410000' or force_identity and code == '000000':
-                if not self.refresh_token and self.device and self.xk not in ('null', '', None):
-                    # 没有 refreshToken 但握着这台手机的设备档案：直接现签，不打扰手机、不发短信
+                if code == '410000' and self.device and self.xk not in ('null', '', None):
+                    # 会话被超时或被手机重新登录作废：就地按设备档案现签。
+                    # 不发送凭证登录、不发短信，所以不会反过来把手机的活会话顶掉。
                     return self.auto_login()
                 if not self.refresh_token:
                     message = '账号缺少身份续期凭据，请重新验证一次。' if force_identity and code == '000000' else '旧 APP 会话已超时，且旧版记录缺少续期凭据，请重新验证一次。'

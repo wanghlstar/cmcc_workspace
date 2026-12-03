@@ -71,6 +71,18 @@ class DeviceIdentityTests(unittest.TestCase):
         self.assertEqual(rebuilt.xk, 'phone-xk')
         self.assertEqual(rebuilt.refresh_token, 'new-refresh')
 
+    def test_expired_session_prefers_re_signing_over_replaying_the_refresh_token(self):
+        flow = self.flow(cookie='JSESSIONID=old; UID=u', refresh_token='stale-refresh')
+        def response(path, body):
+            if path == '/biz-orange/DN/refreshSession':
+                return 200, {'retCode': '410000'}, {}
+            self.assertEqual(path, AUTO_LOGIN_PATH)
+            return 200, {'retCode': '000000', 'rspBody': {'cookie': 'JSESSIONID=fresh'}}, {}
+        flow.call = Mock(side_effect=response)
+        self.assertIn('JSESSIONID=fresh', flow.refresh())
+        self.assertEqual([item.args[0] for item in flow.call.call_args_list],
+                         ['/biz-orange/DN/refreshSession', AUTO_LOGIN_PATH])
+
     def test_expired_session_without_refresh_token_re_signs_instead_of_asking_for_sms(self):
         flow = self.flow(cookie='JSESSIONID=old; UID=u')
         def response(path, body):

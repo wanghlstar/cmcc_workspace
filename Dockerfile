@@ -1,5 +1,8 @@
 # syntax=docker/dockerfile:1
-FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS web-build
+# 基础镜像可用 --build-arg 换成自己的镜像源（如内网 registry 或镜像加速地址）
+ARG NODE_IMAGE=node:24-bookworm-slim
+ARG PYTHON_IMAGE=python:3.13-slim-bookworm
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS web-build
 # 本地构建可用 --build-arg 换成国内镜像源；默认保持官方源
 ARG NPM_REGISTRY=https://registry.npmjs.org
 WORKDIR /web
@@ -8,7 +11,7 @@ RUN npm config set registry "$NPM_REGISTRY" && npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run typecheck && npm run build
 
-FROM python:3.13-slim-bookworm
+FROM ${PYTHON_IMAGE}
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONUTF8=1 \
@@ -18,7 +21,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     LINGXI_HOST=0.0.0.0 \
     LINGXI_PORT=5500
 WORKDIR /app
-RUN apt-get update \
+# 本地构建可换 Debian 源（apt 拉包通常是构建里最慢的一步）
+ARG APT_MIRROR=
+RUN if [ -n "$APT_MIRROR" ]; then \
+        for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.sources; do \
+            if [ -f "$f" ]; then sed -i "s|deb.debian.org|$APT_MIRROR|g" "$f" || true; fi; \
+        done; \
+    fi \
+    && apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tzdata libstdc++6 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 lingxi \

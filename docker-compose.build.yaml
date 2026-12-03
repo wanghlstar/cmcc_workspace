@@ -4,9 +4,11 @@
 #   docker compose -f docker-compose.build.yaml logs -f --tail=100 lingxi
 #
 # 只拉镜像不构建请用 docker-compose.yaml。
-# 国内网络可先 export 这两个变量再构建（或写进同目录 .env）：
+# 国内网络可先 export 这些变量再构建（或写进同目录 .env）：
 #   NPM_REGISTRY=https://registry.npmmirror.com
 #   PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+#   APT_MIRROR=mirrors.tuna.tsinghua.edu.cn
+#   NODE_IMAGE=… / PYTHON_IMAGE=…    # 基础镜像走自己的镜像源时用
 services:
   lingxi:
     image: ${LINGXI_IMAGE:-lingxi-workspace:local}
@@ -17,6 +19,9 @@ services:
       args:
         NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
         PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+        APT_MIRROR: ${APT_MIRROR:-}
+        NODE_IMAGE: ${NODE_IMAGE:-node:24-bookworm-slim}
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.13-slim-bookworm}
     restart: unless-stopped
     init: true
     stop_grace_period: 30s

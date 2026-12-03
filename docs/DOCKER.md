@@ -63,10 +63,20 @@ docker compose -f docker-compose.build.yaml logs --tail=100 -f lingxi
   ```bash
   export NPM_REGISTRY=https://registry.npmmirror.com
   export PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+  export APT_MIRROR=mirrors.tuna.tsinghua.edu.cn
   docker compose -f docker-compose.build.yaml up -d --build
   ```
 
-  这两个值由 `Dockerfile` 的 `ARG NPM_REGISTRY` / `ARG PIP_INDEX_URL` 接收，默认是官方源，行为与 CI 构建一致。
+  它们由 `Dockerfile` 的 `ARG NPM_REGISTRY` / `ARG PIP_INDEX_URL` / `ARG APT_MIRROR` 接收，默认都是官方源，行为与 CI 构建一致。`apt-get` 拉 Debian 包常是首次构建最慢的一步（几十 KB/s 时能拖到 3～4 分钟），换源后通常十几秒。
+
+- 拉基础镜像也慢（Docker Hub 解析元数据就能卡 90 秒以上），可让构建走自己的镜像源：
+
+  ```bash
+  export NODE_IMAGE=registry.example.com/node:24-bookworm-slim
+  export PYTHON_IMAGE=registry.example.com/python:3.13-slim-bookworm
+  ```
+
+  或在 Docker daemon 配 `registry-mirrors`。构建日志里 `#4 resolve image config for docker-image://docker.io/docker/dockerfile:1` 那步属于 BuildKit 前端镜像，同样受 Docker Hub 速度影响。
 - 本地构建按宿主机架构出镜像（`amd64` 机器出 amd64），不需要交叉编译。
 - 想换回官方镜像：改用 `docker-compose.yaml` 拉取模式，数据卷同名即可复用已有账号和密钥。
 - 构建后可用 `python3 build_tools/smoke_docker.py <镜像名>` 做一次离线冒烟（不联网、用临时卷）。

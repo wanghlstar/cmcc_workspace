@@ -8,6 +8,7 @@ import time
 from threading import Event, RLock, Thread
 
 from workspace.accounts.pool import accounts_load_error
+from workspace.account_automation import AccountAutomation
 from workspace.accounts.storage import LoginStorageError
 from workspace.feature_runtime import ThreadPoolExecutor, feature_running
 from recharge.cmcc import SHANGHAI
@@ -21,8 +22,9 @@ ACTION_RETENTION_DAYS = 370
 
 class StarDayScheduler:
     def __init__(self, credentials, accounts, *, storage=None, client_factory=None,
-                 executor=None, now=None):
+                 executor=None, now=None, automation=None):
         self.credentials, self.accounts, self.storage = credentials, accounts, storage
+        self.automation = automation or AccountAutomation()
         self.now = now or (lambda: datetime.now(SHANGHAI))
         self.sessions = StarDaySessionCache(storage, now=lambda:self.now().timestamp())
         self.sms = StarDaySmsLogin(self.sessions, now=lambda:self.now().timestamp())
@@ -672,6 +674,8 @@ class StarDayScheduler:
                     if account['status'] != 'active':
                         continue
                     login_id = account['id']
+                    if not self.automation.enabled('star-day', login_id):
+                        continue
                     record = self.data['accounts'].get(login_id, {})
                     if record.get('query_state') == 'waiting_session':
                         continue
@@ -697,7 +701,8 @@ class StarDayScheduler:
         prepare_at = now.replace(hour=prepare_hour, minute=prepare_minute, second=0, microsecond=0)
         if prepare_at <= now < prepare_at+timedelta(minutes=1):
             with self.lock:
-                preparation = ({i for i in active if not self._signed_today(i, today_str)}
+                preparation = ({i for i in active if not self._signed_today(i, today_str)
+                                and self.automation.enabled('star-day', i)}
                                if signin_enabled else set())
                 for job in self.data['jobs'].values():
                     if job['enabled'] and not job.get('immediate') and datetime.fromisoformat(job['at']).date() == now.date():

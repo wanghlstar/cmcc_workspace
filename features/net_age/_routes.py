@@ -8,11 +8,11 @@ from .surprise_scheduler import SurpriseScheduler
 from ._common import RETRY_GROUPS
 
 
-def register_net_age(app, credentials, accounts, cache, storage, recover):
+def register_net_age(app, credentials, accounts, cache, storage, recover, automation=None):
     from .service import NetAge
     service = NetAge(credentials, accounts, cache, storage, recover)
     app.extensions['net_age'] = service
-    surprise_scheduler=SurpriseScheduler(service,accounts,storage)
+    surprise_scheduler=SurpriseScheduler(service,accounts,storage,automation=automation)
     app.extensions['net_age_surprise_scheduler']=surprise_scheduler
     app.extensions['net_age_surprise_login_restored']=surprise_scheduler.login_restored
 

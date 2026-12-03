@@ -6,6 +6,7 @@ from threading import Event, RLock, Thread
 
 from activities.coc_client import CocError
 from workspace.feature_runtime import bind_regular_executor, feature_running, shutdown_regular_executor
+from workspace.account_automation import AccountAutomation
 from workspace.accounts.storage import LoginStorageError
 from recharge.cmcc import SHANGHAI
 
@@ -25,8 +26,9 @@ class SurpriseScheduler:
     login can resume an authentication failure once. Explicit manual runs
     request a new official check, while the service owns draw-intent safety.
     """
-    def __init__(self, service, accounts, storage=None, now=None, executor=None):
+    def __init__(self, service, accounts, storage=None, now=None, executor=None, automation=None):
         self.service, self.accounts, self.storage = service, accounts, storage
+        self.automation = automation or AccountAutomation()
         self.now = now or (lambda: datetime.now(SHANGHAI))
         self.executor, self._owns_executor = bind_regular_executor(
             executor, max_workers=3, thread_name_prefix='net-age-surprise',
@@ -225,7 +227,8 @@ class SurpriseScheduler:
                         updated['restored'][login_id] = self.now().astimezone(SHANGHAI).date().isoformat()
                 updated['readiness'] = readiness
                 self._commit(updated)
-        return sum(self._enqueue(account['id']) for account in accounts if account['status'] == 'active')
+        return sum(self._enqueue(account['id']) for account in accounts
+                   if account['status'] == 'active' and self.automation.enabled('net-age', account['id']))
 
     def run(self, login_id):
         self._available()
@@ -275,14 +278,16 @@ class SurpriseScheduler:
                 current = deepcopy(days.get(day, {}))
                 last = deepcopy(days[max(days)]) if days else {}
                 attempted = current and current.get('state') != 'deferred'
+                row_auto = self.automation.enabled('net-age', account['id'])
                 next_run = None
-                if enabled and active and account['status'] == 'active':
+                if enabled and active and account['status'] == 'active' and row_auto:
                     next_run = ((now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
                                 if attempted else now)
                     if next_run > END_AT:
                         next_run = None
                 row = {key: account.get(key, '') for key in ('id', 'name', 'phone_masked', 'status')}
-                row.update(auto_enabled=True, running=account['id'] in self.running,
+                row.update(auto_enabled=self.automation.enabled('net-age', account['id']),
+                           running=account['id'] in self.running,
                            completed_today=current.get('state') == 'completed', state=current.get('state', 'pending'),
                            failure_kind=current.get('failure_kind', ''), uncertain=current.get('uncertain', False),
                            remaining=current.get('remaining'), draws=deepcopy(current.get('draws', [])),

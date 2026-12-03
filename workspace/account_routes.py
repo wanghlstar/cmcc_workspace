@@ -12,6 +12,7 @@ from features.lingxi.client import LingxiError
 from recharge.cmcc import ActivityError
 from workspace.accounts.login import (DEVICE_ENVELOPE_KEYS, AppCredentialError, AppLoginError,
                                      SMS_VALID_SECONDS)
+from workspace.account_automation import FEATURES
 from workspace.accounts.storage import LoginStorageError
 from workspace.feature_runtime import FeatureLease, feature_scope
 from workspace.http_transport import RequestException
@@ -325,6 +326,28 @@ def register_account_routes(app, coordinator: WorkspaceSessionCoordinator) -> No
             return jsonify(error='连接登录验证服务失败，请稍后重试。'), 502
         finally:
             held_lock.release()
+
+    @app.get('/api/automation')
+    def automation_switches():
+        automation = app.extensions.get('account_automation')
+        return jsonify(features=[{'id': key, 'title': title} for key, title in FEATURES.items()],
+                       accounts=automation.public(unified.public()) if automation is not None else [])
+
+    @app.post('/api/automation/switch')
+    def automation_switch():
+        automation = app.extensions.get('account_automation')
+        data = request.get_json(silent=True) or {}
+        saved = unified.get_id(data.get('id'))
+        feature, enabled = data.get('feature'), data.get('enabled')
+        if saved is None:
+            return jsonify(error='账号已退出，请刷新账号列表。'), 404
+        if feature not in FEATURES or not isinstance(enabled, bool):
+            return jsonify(error='请指定要切换的定时任务和开关状态。'), 400
+        if automation is None:
+            return jsonify(error='本机没有可用的定时任务配置，请重启工作台。'), 503
+        automation.switch(feature, saved.id, enabled)
+        return jsonify(message=FEATURES[feature] + ('自动任务已开启' if enabled else '自动任务已关闭，仅手动可用'),
+                       account=automation.public([saved.public()])[0])
 
     @app.post('/api/logins/rename')
     def rename_login():

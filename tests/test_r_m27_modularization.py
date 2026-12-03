@@ -45,6 +45,8 @@ EXPECTED_URL_RULES = (
     ('/api/access/logout', 'access_logout', ('POST',)),
     ('/api/access/password', 'access_password', ('POST',)),
     ('/api/access/status', 'access_status', ('GET',)),
+    ('/api/automation', 'automation_switches', ('GET',)),
+    ('/api/automation/switch', 'automation_switch', ('POST',)),
     ('/api/bills/accounts', 'bills_accounts', ('GET',)),
     ('/api/bills/query', 'bill_query', ('GET',)),
     ('/api/chat', 'send_message', ('POST',)),
@@ -213,6 +215,7 @@ EXPECTED_URL_RULES = (
 
 EXPECTED_EXTENSIONS = (
     'access_security',
+    'account_automation',
     'app_identity_recover',
     'bill_queries',
     'checkin_beans',
@@ -330,11 +333,11 @@ class RM27BackendModularizationTests(unittest.TestCase):
                 for rule in app.url_map.iter_rules()
             )
         )
-        self.assertEqual(len(actual_rules), 178)
+        self.assertEqual(len(actual_rules), 180)
         self.assertEqual(actual_rules, EXPECTED_URL_RULES)
 
         actual_extensions = tuple(sorted(app.extensions.keys()))
-        self.assertEqual(len(actual_extensions), 35)
+        self.assertEqual(len(actual_extensions), 36)
         self.assertEqual(actual_extensions, EXPECTED_EXTENSIONS)
 
         before_hooks = [fn.__name__ for fn in app.before_request_funcs.get(None, ())]

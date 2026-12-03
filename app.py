@@ -16,6 +16,7 @@ from features.mobile_rights import register_mobile_rights
 from features.monthly_coupon.routes import register_monthly_coupon
 from features.net_age.service import register_net_age
 from features.star_day.routes import register_star_day
+from workspace.account_automation import AccountAutomation
 from runtime_paths import DATA_DIR, RECHARGE_DATA_DIR, prepare_runtime_data
 from workspace.access_security import AccessGate, register_access
 from workspace.account_routes import register_account_routes
@@ -78,7 +79,9 @@ def create_app(*, enable_recharge=False, recharge_manager=None, recharge_schedul
     monthly_scheduler = register_monthly_coupon(
         app, coordinator, database=database, credential_cache=credential_cache, regular_executor=regular_executor,
     )
-    star_scheduler = register_star_day(app, coordinator, database=database)
+    automation = AccountAutomation(database)
+    app.extensions['account_automation'] = automation
+    star_scheduler = register_star_day(app, coordinator, database=database, automation=automation)
 
     register_information(
         app, unified.public, unified.credentials,
@@ -89,6 +92,7 @@ def create_app(*, enable_recharge=False, recharge_manager=None, recharge_schedul
         register_net_age(
             app, lambda login_id: coordinator.activity_credentials(login_id, allow_cached=True),
             unified.public, credential_cache, database, coordinator.recover_activity_identity,
+            automation=automation,
         )
     register_mobile_rights(
         app, unified.public, unified.credentials, storage=database, cache=credential_cache,

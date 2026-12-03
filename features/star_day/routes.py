@@ -9,7 +9,7 @@ from features.star_day.scheduler import StarDayScheduler
 from workspace.ui_assets import render_ui_page
 
 
-def register_star_day(app, coordinator, *, database):
+def register_star_day(app, coordinator, *, database, automation=None):
     """Assemble StarDayScheduler (dedicated grabbing pool), wire hooks, and register routes."""
     unified = coordinator.unified
 
@@ -20,7 +20,8 @@ def register_star_day(app, coordinator, *, database):
                 raise StarDayError('共享账号需要重新登录，请在账号管理填写验证码。', 'APP_LOGIN_REQUIRED', 401)
             return {**unified.credentials(login_id), 'id': login_id, 'status': saved.status}
 
-    star_scheduler = StarDayScheduler(star_credentials, coordinator.accounts_view(), storage=database)
+    star_scheduler = StarDayScheduler(star_credentials, coordinator.accounts_view(),
+                                      storage=database, automation=automation)
     app.extensions['star_day_scheduler'] = star_scheduler
 
     coordinator.register_logout_busy(

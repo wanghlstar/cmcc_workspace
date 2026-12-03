@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { AccountAutomationCard } from '../../components/AccountAutomationCard';
 import { AccountManagerCore } from '../../components/AccountManagerCore';
 import { parseSafeInternalPath } from '../../core/url';
 import { WorkspaceShell } from '../../shell/WorkspaceShell';
@@ -28,6 +29,7 @@ export function AccountsPage() {
         focusRequest={initialParams.focusRequest}
         returnUrl={initialParams.returnUrl}
       />
+      <AccountAutomationCard />
     </WorkspaceShell>
   );
 }

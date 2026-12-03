@@ -9,6 +9,7 @@ import time
 
 from recharge.cmcc import SHANGHAI
 from workspace.accounts.pool import accounts_load_error
+from workspace.account_automation import AccountAutomation
 from workspace.accounts.storage import LoginStorageError
 from workspace.feature_runtime import bind_regular_executor, feature_running, shutdown_regular_executor
 from workspace.http_transport import RequestException
@@ -39,8 +40,9 @@ def message(value):
 
 class DailyGoldScheduler:
     def __init__(self, credentials, accounts, *, storage=None, client_factory=DailyGoldClient,
-                 config_loader=campaign_config, now=None, executor=None, wait=None):
+                 config_loader=campaign_config, now=None, executor=None, wait=None, automation=None):
         self.credentials, self.accounts, self.storage = credentials, accounts, storage
+        self.automation = automation or AccountAutomation()
         self.client_factory, self.config_loader = client_factory, config_loader
         self.now = now or (lambda: datetime.now(SHANGHAI))
         self.lock, self.quit, self.wake, self.thread = RLock(), Event(), Event(), None
@@ -151,7 +153,8 @@ class DailyGoldScheduler:
         settings = self.data['settings']
         if active is None:
             active = self.metadata()['active']
-        if not settings['enabled'] or account['status'] != 'active' or not active:
+        if (not settings['enabled'] or account['status'] != 'active' or not active
+                or not self.automation.enabled('daily-gold', account['id'])):
             return None
         hour, minute, second = map(int, settings['start_time'].split(':'))
         start = now.replace(hour=hour, minute=minute, second=second, microsecond=0)

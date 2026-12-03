@@ -120,6 +120,7 @@ export function AccountManagerCore({
           focusedId={pool.focusedId}
           editingId={pool.editingId}
           checkingId={pool.checkingId}
+          checkReadyAt={pool.checkReadyAt}
           nameDrafts={pool.nameDrafts}
           onSearchChange={pool.setSearchQuery}
           onPoolFilterChange={pool.setPoolFilter}

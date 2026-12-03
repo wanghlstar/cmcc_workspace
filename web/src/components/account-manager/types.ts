@@ -87,3 +87,6 @@ export function getAccountTone(status: string, token: AccountThemeToken): Accoun
     isError: false,
   };
 }
+
+// 一次现签后一分钟内不再重复请求（后端同样有 60 秒复用窗口）
+export const CHECK_COOLDOWN_MS = 60_000;

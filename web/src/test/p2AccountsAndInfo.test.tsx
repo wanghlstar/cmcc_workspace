@@ -240,6 +240,12 @@ describe('P2: AccountManagerCore and InformationPage', () => {
     expect(screen.getByText('副卡号')).toBeInTheDocument();
     expect(screen.getByText(/真机档案 · MEIZU 21 · Android 14 · APP 12\.5\.4/)).toBeInTheDocument();
 
+    // 现签有防抖：点过一次后一分钟内「校验」按钮禁用，避免重复打官方接口
+    const checkButtons = () =>
+      screen.getAllByRole('button').filter((btn) => btn.textContent?.trim() === '校验');
+    fireEvent.click(checkButtons()[0]!);
+    await waitFor(() => expect(checkButtons()[0]).toBeDisabled());
+
     // Filter to accounts needing re-verification via overview stat card
     fireEvent.click(screen.getByRole('button', { name: /需重新验证/ }));
     expect(screen.queryByText('主力号')).not.toBeInTheDocument();

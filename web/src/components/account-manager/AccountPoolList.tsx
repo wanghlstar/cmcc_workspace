@@ -51,6 +51,7 @@ export interface AccountPoolListProps {
   focusedId: string;
   editingId: string;
   checkingId: string;
+  checkReadyAt?: Record<string, number>;
   nameDrafts: Record<string, string>;
   onSearchChange: (value: string) => void;
   onPoolFilterChange: (filter: PoolFilter) => void;
@@ -80,6 +81,7 @@ export function AccountPoolList({
   focusedId,
   editingId,
   checkingId,
+  checkReadyAt = {},
   nameDrafts,
   onSearchChange,
   onPoolFilterChange,
@@ -207,14 +209,22 @@ export function AccountPoolList({
                 >
                   重新登录
                 </Button>
-                <Button
-                  size="small"
-                  icon={<SyncOutlined spin={checkingId === record.id} />}
-                  disabled={working}
-                  onClick={() => onCheck(record)}
+                <Tooltip
+                  title={
+                    (checkReadyAt[record.id] ?? 0) > Date.now()
+                      ? '刚刚已现签，一分钟内不重复请求'
+                      : '校验登录态；失效会就地现签恢复'
+                  }
                 >
-                  校验
-                </Button>
+                  <Button
+                    size="small"
+                    icon={<SyncOutlined spin={checkingId === record.id} />}
+                    disabled={working || (checkReadyAt[record.id] ?? 0) > Date.now()}
+                    onClick={() => onCheck(record)}
+                  >
+                    校验
+                  </Button>
+                </Tooltip>
                 <Popconfirm
                   title="确认退出该账号？"
                   description="退出将同时清除各功能中的对应会话。"

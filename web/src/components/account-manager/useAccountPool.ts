@@ -17,6 +17,7 @@ import {
 import { useRefreshQueue } from '../../shell/hooks/useRefreshQueue';
 import { useVisibilityPoll } from '../../shell/hooks/useVisibilityPoll';
 import { isAttentionStatus } from './types';
+import { CHECK_COOLDOWN_MS } from './types';
 import type { FeedbackNotice, PoolFilter } from './types';
 
 export interface UseAccountPoolOptions {
@@ -238,12 +239,15 @@ export function useAccountPool({
     [nameDrafts, runAction, refreshPool, setEditingState, setFeedback],
   );
 
+  const [checkReadyAt, setCheckReadyAt] = useState<Record<string, number>>({});
+
   const handleCheck = useCallback(
     (record: AccountPublic) => {
       void runAction(async () => {
         setCheckingId(record.id);
         try {
           const res = await checkLogin(record.id);
+          setCheckReadyAt((map) => ({ ...map, [record.id]: Date.now() + CHECK_COOLDOWN_MS }));
           setFeedback({ type: 'success', text: res.message || '登录态有效，关联活动会话已恢复。' });
           publishAccountsChanged();
           await refreshPool();
@@ -329,6 +333,7 @@ export function useAccountPool({
     cancelEditRemark,
     updateNameDraft,
     handleRename,
+    checkReadyAt,
     handleCheck,
     handleLogout,
     toggleFilter,

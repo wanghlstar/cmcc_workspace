@@ -365,6 +365,14 @@ export function AccountPoolList({
                       )}
 
                       <Flex align="center" gap={12} wrap style={{ fontSize: 11.5, color: token.colorTextTertiary }}>
+                        {record.device && (
+                          <Tooltip title="该账号当前使用的设备身份；换手机或重装 APP 后需要重新导入档案">
+                            <span className="ws-clamp-1">
+                              <MobileOutlined style={{ marginInlineEnd: 4 }} />
+                              {record.device}
+                            </span>
+                          </Tooltip>
+                        )}
                         <span className="tabular-nums ws-nowrap">
                           <ClockCircleOutlined style={{ marginInlineEnd: 4 }} />
                           加入于 {formatBeijingTime(record.created_at, 'dateTimeMinutes', { epochSeconds: true })}

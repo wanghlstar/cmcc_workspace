@@ -304,7 +304,7 @@ class AppLoginSession:
         self.device = {key:envelope[key] for key in DEVICE_ENVELOPE_KEYS
                        if key in ('ak', 'cid', 'ctid', 'cv', 'en', 'imei', 'nt', 'sb', 'sn', 'sp', 'st', 'sv', 'xc')
                        and envelope.get(key) not in (None, '')}
-        self.device.update({'xk':self.xk, 'tel':self.phone})
+        self.device.update({'xk':self.xk, 'tel':self.phone, 'source':'local'})
         if self.user_info.get('provinceCode'):
             self.device['prov'] = str(self.user_info['provinceCode'])
         if self.user_info.get('cityCode'):

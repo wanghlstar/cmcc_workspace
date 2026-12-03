@@ -288,6 +288,7 @@ def register_account_routes(app, coordinator: WorkspaceSessionCoordinator) -> No
             return jsonify(error='请粘贴手机设备档案：cmcc_session_<手机号>.json 全文，或抓包工具里那条 autoLogin 请求（需要 xk）。'), 400
         device = {key:str(template[key]) for key in DEVICE_ENVELOPE_KEYS if template.get(key) not in (None, '')}
         device['xk'] = xk.strip()
+        device['source'] = 'import'
         if isinstance(raw.get('url'), str) and raw['url'].rstrip('/').endswith('/autoLogin'):
             device['autoLoginPath'] = urlsplit(raw['url']).path
         current = coordinator.account()

@@ -132,6 +132,18 @@ class DeviceIdentityTests(unittest.TestCase):
         self.assertEqual(flow.cookie, 'JSESSIONID=old; UID=u')
 
 
+class DeviceSummaryTests(unittest.TestCase):
+    def test_public_exposes_a_masked_device_summary(self):
+        from workspace.accounts.pool import SavedLogin
+        imported = SavedLogin('a' * 32, PHONE, 'JSESSIONID=x', {}, '',
+                              app_context={'device': dict(DEVICE, source='import')})
+        self.assertEqual(imported.public()['device'], '真机档案 · MEIZU 21 · Android 14 · APP 12.5.4')
+        local = SavedLogin('b' * 32, PHONE, 'JSESSIONID=x', {}, '', app_context={'device': {
+            'sn': 'Xiaomi 2210132C', 'sv': '16', 'cv': '12.5.6', 'source': 'local'}})
+        self.assertEqual(local.public()['device'], '本机新建设备 · Xiaomi 2210132C · Android 16 · APP 12.5.6')
+        self.assertEqual(SavedLogin('c' * 32, PHONE, 'JSESSIONID=x', {}, '').public()['device'], '')
+
+
 class DeviceLoginRouteTests(unittest.TestCase):
     def setUp(self):
         from workspace_test_support import create_app

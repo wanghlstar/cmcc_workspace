@@ -36,10 +36,18 @@ class SavedLogin:
     credential_revision: int = 1
 
     def public(self):
+        device = self.app_context.get('device') or {}
+        model = ' · '.join(part for part in (
+            device.get('sn'),
+            'Android ' + str(device['sv']) if device.get('sv') else '',
+            'APP ' + str(device['cv']) if device.get('cv') else '') if part)
         return {'id': self.id, 'name': self.name, 'phone_masked': self.phone[:3] + '****' + self.phone[-4:],
                 'logged_in': self.status != 'login_required', 'created_at': self.created_at,
                 'status': self.status, 'checked_at': self.checked_at, 'message': self.message,
-                'credential_revision': self.credential_revision}
+                'credential_revision': self.credential_revision,
+                # 只暴露机型/系统版本这类非唯一指纹，方便对账号挂在哪台设备上
+                'device': (('真机档案 · ' if device.get('source') == 'import' else '本机新建设备 · ') + model)
+                          if model else ''}
 
 
 class UnifiedLogins:

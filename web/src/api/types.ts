@@ -13,6 +13,7 @@ export interface AccountPublic {
   status: AccountStatus;
   checked_at?: number | string | null;
   message?: string;
+  device?: string;
   credential_revision?: number;
 }
 

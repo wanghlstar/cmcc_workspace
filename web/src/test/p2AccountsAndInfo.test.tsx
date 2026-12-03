@@ -203,12 +203,14 @@ describe('P2: AccountManagerCore and InformationPage', () => {
               logged_in: true,
               status: 'active',
               message: '已读取本机登录态，后台自动维护',
+              device: '真机档案 · MEIZU 21 · Android 14 · APP 12.5.4',
               created_at: 1700000000,
             },
             {
               id: 'acc-2',
               name: '副卡号',
               phone_masked: '157****6030',
+              device: '', 
               logged_in: false,
               status: 'login_required',
               message: '官方要求重新验证账号 (400007)。',
@@ -236,6 +238,7 @@ describe('P2: AccountManagerCore and InformationPage', () => {
 
     expect(await screen.findByText('主力号')).toBeInTheDocument();
     expect(screen.getByText('副卡号')).toBeInTheDocument();
+    expect(screen.getByText(/真机档案 · MEIZU 21 · Android 14 · APP 12\.5\.4/)).toBeInTheDocument();
 
     // Filter to accounts needing re-verification via overview stat card
     fireEvent.click(screen.getByRole('button', { name: /需重新验证/ }));

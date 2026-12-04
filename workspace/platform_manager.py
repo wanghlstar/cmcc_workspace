@@ -65,6 +65,11 @@ BUILTIN_CLEANUP = {
         'storage_prefixes': (),
         'credential_scopes': (),
     },
+    'he-equity': {
+        'storage_keys': ('he-equity',),
+        'storage_prefixes': (),
+        'credential_scopes': (),
+    },
     'cloud-tasks': {
         'storage_keys': ('cloud-tasks',),
         'storage_prefixes': (),

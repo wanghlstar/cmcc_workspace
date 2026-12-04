@@ -41,6 +41,7 @@ export default defineConfig({
         seed: resolve(rootDir, 'src/entries/seed.tsx'),
         'diy-activity': resolve(rootDir, 'src/entries/diy.tsx'),
         cmlive: resolve(rootDir, 'src/entries/cmlive.tsx'),
+        'he-equity': resolve(rootDir, 'src/entries/he-equity.tsx'),
         kouling: resolve(rootDir, 'src/entries/kouling.tsx'),
         'cloud-tasks': resolve(rootDir, 'src/entries/cloud-tasks.tsx'),
         'daily-gold': resolve(rootDir, 'src/entries/daily-gold.tsx'),

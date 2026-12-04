@@ -205,6 +205,16 @@ const SPA_ROUTES: readonly SpaRouteSpec[] = [
     loader: () => import('../pages/cmlive/CmlivePage').then((m) => ({ default: m.CmlivePage })),
   },
   {
+    routeKey: 'he-equity',
+    paths: ['/he-equity'],
+    workspace: 'he-equity',
+    feature: 'he-equity',
+    title: '河北周三权益日',
+    documentTitle: '河北周三权益日 · 本地工具台',
+    loader: () =>
+      import('../pages/he-equity/HeEquityPage').then((m) => ({ default: m.HeEquityPage })),
+  },
+  {
     routeKey: 'lingxi-kouling',
     paths: ['/lingxi-kouling'],
     workspace: 'lingxi-kouling',

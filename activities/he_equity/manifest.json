@@ -1,0 +1,9 @@
+{
+  "format_version": 1,
+  "version": "1.0.0",
+  "id": "he-equity",
+  "title": "河北周三权益日",
+  "home": "/he-equity",
+  "module": "activities.he_equity.plugin",
+  "temporary": false
+}

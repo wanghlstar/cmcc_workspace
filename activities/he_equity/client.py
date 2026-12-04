@@ -354,19 +354,31 @@ class HeEquityClient:
             code = prize_code(target)
             if not code:
                 return {**base, 'state': 'failed', 'message': '目标权益信息不完整，无法领取'}
-            return {**base, **self.claim(code, name)}
+            return {**base, 'ready': True, 'code': code, 'name': name}
         if status == 'not_started':
             return {**base, 'state': 'not_started', 'message': '%s：未开始' % name}
         if status == 'ended':
             return {**base, 'state': 'ended', 'message': '%s：本场已结束' % name}
         return {**base, 'state': 'failed', 'message': '权益状态无法识别，为避免误操作未领取'}
 
+    def prepare(self):
+        """Log in and read the current prize state without submitting a claim."""
+        self.login()
+        return self.evaluate_page()
+
+    def evaluate_page(self):
+        return self._evaluate(self.page_init())
+
+    def claim_ready(self, prepared):
+        return {**prepared.get('base', {}),
+                **self.claim(prepared['code'], prepared.get('name') or '话费券')}
+
     def run(self):
         last = '河北移动执行失败'
         for attempt in range(2):
             try:
-                self.login()
-                return self._evaluate(self.page_init())
+                prepared = self.prepare()
+                return self.claim_ready(prepared) if prepared.get('ready') else prepared
             except HeEquityError as error:
                 if error.code == 'AUTH_EXPIRED':
                     return {'state': 'login_required', 'message': str(error)}

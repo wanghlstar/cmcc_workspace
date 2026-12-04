@@ -14,3 +14,5 @@
     input[type=time]{border:1px solid #d1d5db;border-radius:8px;padding:6px 8px}
 
 .row.between{justify-content:space-between}.row.mt{margin-top:10px}.row.gap6{gap:6px}.w120{width:120px}.text-input{flex:1;min-width:220px;border:1px solid #d1d5db;border-radius:8px;padding:7px 9px}
+
+.mt10{margin-top:10px}.w80{width:80px}.w220{width:220px}select.text-input{padding:7px 9px;border-radius:8px;border:1px solid #d1d5db;background:#fff}

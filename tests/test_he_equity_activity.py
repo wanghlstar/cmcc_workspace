@@ -8,6 +8,8 @@ from activities.he_equity.scheduler import HeEquityError, HeEquityScheduler
 SHANGHAI = timezone(timedelta(hours=8))
 WEDNESDAY = datetime(2026, 12, 2, 10, 0, 5, tzinfo=SHANGHAI)
 COOKIE = 'USERID=13800138000; SESSIONTKEN=tok; SmsNoPwdLoginCookie=sms'
+ACCOUNT_ID = 'a' * 32
+ACCOUNT = {'id': ACCOUNT_ID, 'name': '主号', 'phone_masked': '138****8000', 'status': 'active'}
 PRIZES = {
     'isEvaluator': True,
     'isOpen': True,
@@ -144,46 +146,58 @@ class FakeClient:
         self.calls.append('run')
         return self.states.pop(0) if self.states else {'state': 'failed', 'message': 'no more'}
 
+    def prepare(self):
+        self.calls.append('prepare')
+        return {'ready': True, 'code': 'p10', 'name': '10元话费券', 'base': {}}
+
+    def claim_ready(self, prepared):
+        self.calls.append('claim')
+        return self.states.pop(0) if self.states else {'state': 'failed', 'message': 'no more'}
+
 
 class SchedulerTests(unittest.TestCase):
     def build(self, client=None, now=None):
-        return HeEquityScheduler(client_factory=lambda *_: client or FakeClient([]),
+        return HeEquityScheduler(lambda: [dict(ACCOUNT)], client_factory=lambda *_: client or FakeClient([]),
                                  now=now or (lambda: WEDNESDAY), wait=lambda _seconds: None,
                                  pause=lambda _seconds: None)
 
-    def test_import_stores_cookie_and_status_never_returns_it(self):
+    def test_import_binds_cookie_to_pool_account_and_status_never_returns_it(self):
         scheduler = self.build()
         result = scheduler.import_accounts(COOKIE)
         self.assertEqual(result['accounts'], 1)
-        saved = scheduler.data['accounts']['13800138000']
+        saved = scheduler.data['bindings'][ACCOUNT_ID]
         self.assertEqual(saved['session_token'], 'tok')
         status = scheduler.status()
-        self.assertEqual(status['accounts'][0]['phone_masked'], '138****8000')
+        self.assertEqual(status['accounts'][0]['id'], ACCOUNT_ID)
+        self.assertTrue(status['accounts'][0]['bound'])
         self.assertNotIn('tok', str(status))
         self.assertNotIn('sms', str(status))
         self.assertNotIn('13800138000', str(status))
-        self.assertTrue(status['accounts'][0]['id'])
+
+    def test_import_rejects_a_cookie_for_another_phone(self):
+        scheduler = self.build()
+        with self.assertRaises(HeEquityError):
+            scheduler.import_accounts('USERID=13900139000; SESSIONTKEN=t; SmsNoPwdLoginCookie=s')
 
     def test_run_persists_result_and_masks_phone(self):
         client = FakeClient([{'state': 'success', 'message': '10元话费券：领取成功', 'level': '黄金', 'amount': 10}])
         scheduler = self.build(client)
         scheduler.import_accounts(COOKIE)
-        account_id = scheduler.status()['accounts'][0]['id']
-        result = scheduler.run(account_id, manual=True)
+        result = scheduler.run(ACCOUNT_ID, manual=True)
         self.assertEqual(result['phone_masked'], '138****8000')
         account = scheduler.status()['accounts'][0]
         self.assertEqual(account['state'], 'claimed')
         self.assertEqual(account['level'], '黄金')
-        self.assertEqual(len(client.calls), 1)
+        self.assertEqual(client.calls, ['run'])
 
     def test_tick_runs_only_on_wednesday_and_does_not_repeat_after_success(self):
         client = FakeClient([{'state': 'success', 'message': 'ok'}])
         scheduler = self.build(client)
         scheduler.import_accounts(COOKIE)
         scheduler.tick()
-        self.assertEqual(len(client.calls), 1)
+        self.assertEqual(client.calls, ['prepare', 'claim'])
         scheduler.tick()
-        self.assertEqual(len(client.calls), 1)
+        self.assertEqual(client.calls, ['prepare', 'claim'])
 
     def test_tick_skips_other_weekdays(self):
         client = FakeClient([{'state': 'success', 'message': 'ok'}])
@@ -192,9 +206,38 @@ class SchedulerTests(unittest.TestCase):
         scheduler.tick()
         self.assertEqual(client.calls, [])
 
+    def test_timed_run_prepares_then_claims_at_the_official_slot(self):
+        class Clock:
+            def __init__(self, value):
+                self.value = value
+
+            def __call__(self):
+                return self.value
+
+            def wait(self, seconds):
+                self.value += timedelta(seconds=seconds)
+
+        clock = Clock(datetime(2026, 12, 2, 9, 59, 20, tzinfo=SHANGHAI))
+        client = FakeClient([{'state': 'success', 'message': 'ok'}])
+        scheduler = self.build(client, now=clock)
+        scheduler.wait = clock.wait
+        scheduler.import_accounts(COOKIE)
+        result = scheduler.run(ACCOUNT_ID, slot='10:00', target_at=datetime(2026, 12, 2, 10, 0, tzinfo=SHANGHAI),
+                               day='2026-12-02')
+        self.assertEqual(result['state'], 'success')
+        self.assertEqual(client.calls, ['prepare', 'claim'])
+        self.assertEqual(clock.value, datetime(2026, 12, 2, 10, 0, tzinfo=SHANGHAI))
+
+    def test_tick_skips_an_unbound_pool_account(self):
+        client = FakeClient([])
+        scheduler = self.build(client)
+        scheduler.tick()
+        self.assertEqual(client.calls, [])
+
     def test_settings_reject_invalid_time(self):
         scheduler = self.build()
         with self.assertRaises(HeEquityError):
             scheduler.update_settings({'enabled': True, 'times': ['25:00']})
-        saved = scheduler.update_settings({'enabled': True, 'times': ['10:00', '10:00', '15:00']})
+        saved = scheduler.update_settings({'enabled': True, 'times': ['10:00', '10:00', '15:00'], 'lead_seconds': 45})
         self.assertEqual(saved['settings']['times'], ['10:00', '15:00'])
+        self.assertEqual(saved['settings']['lead_seconds'], 45)

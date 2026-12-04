@@ -9,30 +9,31 @@
 <body>
 <main>
   <h1>河北周三权益日</h1>
-  <p class="sub">服务评价官每周三领取话费券：白银 5 元、黄金 10 元、钻石 20 元。场次 00:00 / 10:00 / 15:00，先到先得。</p>
+  <p class="sub">账号池里的共享账号各绑定一次河北移动 Cookie，即可每周三领话费券：白银 5 元、黄金 10 元、钻石 20 元。官方场次 00:00 / 10:00 / 15:00，提前准备、到点提交。</p>
   <div id="warning" class="feedback err" hidden></div>
 
   <section class="card">
     <div class="row between">
-      <strong>账号 Cookie</strong>
-      <span class="note">仅保存在本机加密数据库</span>
+      <strong>绑定河北移动 Cookie</strong>
+      <span class="note">只保存在本机加密数据库</span>
     </div>
-    <p class="note">每行一个账号，粘贴抓包 Cookie，至少包含 <code>USERID</code>、<code>SESSIONTKEN</code>、<code>SmsNoPwdLoginCookie</code>。</p>
-    <textarea id="cookies" placeholder="USERID=13800138000; SESSIONTKEN=...; SmsNoPwdLoginCookie=..."></textarea>
-    <div class="row mt">
-      <button id="import">保存账号</button>
+    <p class="note">河北移动 H5 是独立会话，需为账号池账号补绑一次 Cookie；至少包含 <code>USERID</code>、<code>SESSIONTKEN</code>、<code>SmsNoPwdLoginCookie</code>。</p>
+    <div class="row mt gap6">
+      <select id="bind-target" class="text-input"></select>
+      <button id="import">保存绑定</button>
       <button id="run-all" class="ghost">全部领取</button>
       <button id="refresh" class="ghost">刷新</button>
-      <span id="feedback" class="feedback"></span>
     </div>
+    <textarea id="cookies" placeholder="USERID=13800138000; SESSIONTKEN=...; SmsNoPwdLoginCookie=..." class="mt10"></textarea>
+    <div id="feedback" class="feedback"></div>
   </section>
 
   <section class="card">
     <div class="row between">
-      <strong>账号状态</strong><span id="summary" class="note"></span>
+      <strong>账号池状态</strong><span id="summary" class="note"></span>
     </div>
     <table>
-      <thead><tr><th>账号</th><th>等级 / 权益</th><th>今日</th><th>最近结果</th><th class="w120">操作</th></tr></thead>
+      <thead><tr><th>账号</th><th>等级 / 权益</th><th>今日</th><th>最近结果</th><th class="w220">操作</th></tr></thead>
       <tbody id="rows"><tr><td colspan="5" class="note">正在读取…</td></tr></tbody>
     </table>
   </section>
@@ -44,10 +45,13 @@
     </div>
     <div class="row mt">
       <span class="note">周三执行时间</span>
-      <input id="times" value="00:05, 10:00, 15:00" class="text-input">
+      <input id="times" class="text-input" value="00:00, 10:00, 15:00">
+      <span class="note">提前</span>
+      <input id="lead" type="number" min="5" max="120" value="40" class="w80">
+      <span class="note">秒准备</span>
       <button id="save-settings">保存设置</button>
     </div>
-    <p class="note">多个时间用逗号分隔，格式 HH:MM；成功后当天不再重复领取。</p>
+    <p class="note">多个时间用逗号分隔，格式 HH:MM；提前登录并读取奖品，到点立即提交。按账号开关在账号管理页。</p>
   </section>
 </main>
 <script src="/activities/he-equity/static/he_equity.js" defer></script>

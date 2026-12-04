@@ -12,6 +12,9 @@ export interface HeEquityAccount {
   id: string;
   phone_masked: string;
   name?: string;
+  status?: string;
+  bound?: boolean;
+  auto_enabled?: boolean;
   level?: string;
   amount?: number;
   state: string;
@@ -23,7 +26,7 @@ export interface HeEquityAccount {
 }
 
 export interface HeEquityStatus {
-  settings: { enabled: boolean; times: string[] };
+  settings: { enabled: boolean; times: string[]; lead_seconds?: number };
   accounts: HeEquityAccount[];
   server_time?: string;
   warning?: string;
@@ -37,23 +40,23 @@ export function fetchHeEquityStatus(): Promise<HeEquityStatus> {
   return apiRequest<HeEquityStatus>('/api/he-equity/status');
 }
 
-export function importHeEquityAccounts(text: string) {
+export function importHeEquityAccounts(text: string, id?: string) {
   return apiRequest<{ message?: string; warning?: string; accounts?: number }>('/api/he-equity/accounts', {
-    body: { text },
+    body: id ? { text, id } : { text },
   });
 }
 
-export function deleteHeEquityAccount(phone: string) {
-  return apiRequest<{ message?: string }>('/api/he-equity/accounts/delete', { body: { phone } });
+export function deleteHeEquityAccount(id: string) {
+  return apiRequest<{ message?: string }>('/api/he-equity/accounts/delete', { body: { id } });
 }
 
-export function runHeEquityAccount(phone?: string) {
+export function runHeEquityAccount(id?: string) {
   return apiRequest<{ message?: string; state?: string }>('/api/he-equity/run', {
-    body: phone ? { phone } : {},
+    body: id ? { id } : {},
   });
 }
 
-export function saveHeEquitySettings(payload: { enabled: boolean; times: string[] }) {
+export function saveHeEquitySettings(payload: { enabled: boolean; times: string[]; lead_seconds?: number }) {
   return apiRequest<{ message?: string; settings?: HeEquityStatus['settings'] }>('/api/he-equity/settings', {
     body: payload,
   });

@@ -14,9 +14,13 @@ class Controller:
     cleanup_storage_prefixes = ()
     cleanup_credential_scopes = ()
 
-    def __init__(self, credentials, accounts, storage):
+    def __init__(self, app, accounts, storage):
         self.deleted = False
-        self.scheduler = HeEquityScheduler(storage=storage)
+        self.scheduler = HeEquityScheduler(
+            accounts,
+            automation=app.extensions.get('account_automation'),
+            storage=storage,
+        )
 
     def metadata(self):
         return self.scheduler.metadata()
@@ -32,7 +36,7 @@ class Controller:
 
 
 def register(app, credentials, accounts, storage):
-    controller = Controller(credentials, accounts, storage)
+    controller = Controller(app, accounts, storage)
     blueprint = Blueprint('he_equity', __name__, template_folder='templates', static_folder='static',
                           static_url_path='/activities/he-equity/static')
 
@@ -63,14 +67,17 @@ def register(app, credentials, accounts, storage):
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict):
             raise HeEquityError('请粘贴河北移动 Cookie。', 'INVALID_ACCOUNTS', 400)
-        return jsonify(controller.scheduler.import_accounts(payload.get('text')))
+        account_id = payload.get('id')
+        if account_id is not None and not isinstance(account_id, str):
+            raise HeEquityError('请选择共享账号池中的账号。', 'INVALID_ACCOUNTS', 400)
+        return jsonify(controller.scheduler.import_accounts(payload.get('text'), account_id))
 
     @blueprint.post('/api/he-equity/accounts/delete')
     def accounts_delete():
         payload = request.get_json(silent=True)
-        if not isinstance(payload, dict) or not isinstance(payload.get('phone'), str):
-            raise HeEquityError('请选择要移除的账号。', 'INVALID_ACCOUNTS', 400)
-        return jsonify(controller.scheduler.delete_account(payload['phone']))
+        if not isinstance(payload, dict) or not isinstance(payload.get('id'), str):
+            raise HeEquityError('请选择要解绑的账号。', 'INVALID_ACCOUNTS', 400)
+        return jsonify(controller.scheduler.unbind(payload['id']))
 
     @blueprint.post('/api/he-equity/run')
     def run():
@@ -79,11 +86,11 @@ def register(app, credentials, accounts, storage):
             payload = {}
         if not isinstance(payload, dict):
             raise HeEquityError('请选择要领取的账号。', 'INVALID_OPERATION', 400)
-        phone = payload.get('phone')
-        if phone is not None and not isinstance(phone, str):
+        login_id = payload.get('id')
+        if login_id is not None and not isinstance(login_id, str):
             raise HeEquityError('请选择要领取的账号。', 'INVALID_OPERATION', 400)
-        if phone:
-            return jsonify(controller.scheduler.run(phone, manual=True))
+        if login_id:
+            return jsonify(controller.scheduler.run(login_id, manual=True))
         return jsonify(controller.scheduler.run_all(manual=True))
 
     app.register_blueprint(blueprint)

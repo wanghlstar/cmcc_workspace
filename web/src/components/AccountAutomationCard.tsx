@@ -114,7 +114,8 @@ export function AccountAutomationCard() {
       )}
       <Text type="secondary" style={{ display: 'block', marginTop: 10, fontSize: 11.5, lineHeight: '16px' }}>
         星动日：关闭后不再自动签到、也不会在准备时间为该账号建立活动凭据。
-        天天转金喜、网龄惊喜礼：关闭后不进入每日自动队列。手动按钮不受影响。
+        天天转金喜、网龄惊喜礼：关闭后不进入每日自动队列。
+        河北周三权益日：关闭后不自动领取，手动按钮不受影响（仍需绑定河北 Cookie）。
       </Text>
     </Card>
   );

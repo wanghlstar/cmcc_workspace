@@ -64,6 +64,14 @@ SESSION_DEAD_CODES = ('410000', '420000', '210000', '213245')
 # 每轮维护都撞一次只会加重风控。到期后再试，成功后自然解除。
 RESIGN_BLOCK_SECONDS = 6 * 3600
 _RESIGN_BLOCKED: dict[str, float] = {}
+# 官方返回码的处置提示（只放通用建议，不含任何账号信息）
+DEAD_CODE_HINTS = {
+    '420000': '该号码正在另一台设备（通常是手机 App）登录，官方拒绝签发新会话；'
+              '请在手机上退出移动 App，或导入该手机的真机档案。',
+    '233031': '登录过于频繁，稍后会自动重试。',
+    '210000': '会话已失效，请导入该手机的真机档案或重新验证一次。',
+    '213245': '登录已过期，请导入该手机的真机档案或重新验证一次。',
+}
 LOGIN_CAPTCHA_APP_ID = '02aecbb71abe2113e42a602056797e09'
 SLIDER_REQUIRED_MESSAGE = '中国移动要求完成官方滑块验证（214100，中风险）。请在当前页面手动完成验证后继续登录。'
 
@@ -361,8 +369,9 @@ class AppLoginSession:
             if str(getattr(error, 'code', '')) not in SESSION_DEAD_CODES:
                 raise
             _RESIGN_BLOCKED[self.phone] = time.time()
-            raise AppCredentialError('该账号的设备身份被官方拒绝现签（%s），已改用凭证续期。'
-                                     % error.code, code=error.code, login_required=False) from error
+            hint = DEAD_CODE_HINTS.get(str(error.code), '该账号的设备身份被官方拒绝现签（%s）。')
+            raise AppCredentialError(hint % error.code if '%s' in hint else hint,
+                                     code=error.code, login_required=False) from error
 
     def refresh(self, *, force_identity=False):
         """APP 90000 keepalive, then bounded token auth after server timeout.
@@ -414,7 +423,7 @@ class AppLoginSession:
         if code != '000000':
             required = code in {'410000','420000','400007','220230','214265','214100','214101','214102'}
             safe_code = code if re.fullmatch(r'[A-Za-z0-9_-]{1,32}',code) else 'unknown'
-            message = '官方要求重新验证账号' if required else 'APP 自动续期暂未完成，将自动重试'
+            message = DEAD_CODE_HINTS.get(safe_code) or ('官方要求重新验证账号' if required else 'APP 自动续期暂未完成，将自动重试')
             raise AppCredentialError(f'{message}（{safe_code}）。',code=safe_code,login_required=required)
         self.capture_profile(value)
         self.refreshed_at = time.time()

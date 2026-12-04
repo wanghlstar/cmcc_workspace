@@ -62,7 +62,7 @@ describe('P2: AccountManagerCore and InformationPage', () => {
     fireEvent.change(await screen.findByPlaceholderText('输入 11 位中国移动手机号'), {
       target: { value: '13698528927' },
     });
-    fireEvent.click(screen.getByText(/用手机设备档案登录/));
+    fireEvent.click(screen.getByRole('tab', { name: /导入登录/ }));
     const profile = '{"phone":"13698528927","xk":"unit-xk"}';
     fireEvent.change(screen.getByPlaceholderText(/粘贴 cmcc_session_/), { target: { value: profile } });
     fireEvent.click(screen.getByText('无短信登录').closest('button')!);

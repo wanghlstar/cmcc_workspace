@@ -9,7 +9,7 @@ import {
   TagOutlined,
   UserAddOutlined,
 } from '@ant-design/icons';
-import { Alert, Button, Card, Flex, Input, Typography, theme as antdTheme } from 'antd';
+import { Alert, Button, Card, Flex, Input, Tabs, Typography, theme as antdTheme } from 'antd';
 import { useState } from 'react';
 import type { RefObject } from 'react';
 import type { AccountPublic } from '../../api/types';
@@ -84,7 +84,158 @@ export function AccountLoginForm({
   onDismissFeedback,
 }: AccountLoginFormProps) {
   const { token } = antdTheme.useToken();
-  const [deviceOpen, setDeviceOpen] = useState(false);
+  const [loginMode, setLoginMode] = useState<'sms' | 'device'>('sms');
+
+  const renderAccountFields = () => (
+    <>
+      <div>
+        <Flex align="center" justify="space-between" style={{ marginBottom: 6 }}>
+          <Text strong style={{ fontSize: 13 }}>
+            账号备注
+          </Text>
+          <Text type="secondary" style={{ fontSize: 11.5 }}>
+            可选
+          </Text>
+        </Flex>
+        <Input
+          size="large"
+          allowClear
+          prefix={<TagOutlined style={{ color: token.colorTextTertiary }} />}
+          maxLength={40}
+          placeholder="例如：常用号码"
+          disabled={working}
+          value={remark}
+          onChange={(event) => onRemarkChange(event.target.value)}
+        />
+      </div>
+      <div>
+        <Text strong style={{ display: 'block', fontSize: 13, marginBottom: 6 }}>
+          手机号
+        </Text>
+        <Input
+          size="large"
+          allowClear
+          className="tabular-nums"
+          prefix={<MobileOutlined style={{ color: token.colorTextTertiary }} />}
+          suffix={
+            phoneReady ? (
+              <CheckCircleFilled style={{ color: token.colorSuccess }} />
+            ) : undefined
+          }
+          type="tel"
+          inputMode="numeric"
+          autoComplete="tel-national"
+          maxLength={11}
+          placeholder="输入 11 位中国移动手机号"
+          disabled={working}
+          value={phone}
+          onChange={(event) => onPhoneChange(event.target.value)}
+        />
+      </div>
+    </>
+  );
+
+  const renderSmsFields = () => (
+    <>
+      <div>
+        <Text strong style={{ display: 'block', fontSize: 13, marginBottom: 6 }}>
+          短信验证码
+        </Text>
+        <Flex gap={8}>
+          <Input
+            size="large"
+            className="tabular-nums"
+            prefix={<SafetyOutlined style={{ color: token.colorTextTertiary }} />}
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={6}
+            placeholder="6 位验证码"
+            disabled={
+              working
+              || Boolean(currentAttempt?.sliderRequired && !attemptExpired)
+              || Boolean(currentAttempt?.loginComplete)
+            }
+            value={code}
+            style={{ flex: 1, minWidth: 0 }}
+            onChange={(event) => onCodeChange(event.target.value)}
+            onPressEnter={onSubmit}
+          />
+          <Button
+            size="large"
+            color={canSendHighlight ? 'primary' : 'default'}
+            variant={canSendHighlight ? 'filled' : 'outlined'}
+            disabled={working || waitSeconds > 0}
+            style={{ flexShrink: 0, paddingInline: 14 }}
+            onClick={onSendSms}
+          >
+            {waitSeconds > 0
+              ? `${waitSeconds} 秒后重发`
+              : reloginTarget || sliderBlocked
+                ? '重新发送验证码'
+                : '获取验证码'}
+          </Button>
+        </Flex>
+      </div>
+
+      {sliderBlocked && !showCaptchaFrame && (
+        <Alert
+          type="warning"
+          showIcon
+          title={
+            currentAttempt?.sliderMessage
+            || (currentAttempt?.paused
+              ? '已取消验证。点击“继续滑块验证”可继续本次登录。'
+              : '本次验证已停止，请稍后主动重新获取验证码。')
+          }
+        />
+      )}
+
+      {showCaptchaFrame && currentAttempt?.challenge && (
+        <LoginCaptchaFrame
+          challengeId={currentAttempt.challenge.id}
+          disabled={working}
+          onSuccess={onCaptchaSuccess}
+          onCancel={onCaptchaCancel}
+        />
+      )}
+
+      <Button
+        type="primary"
+        size="large"
+        block
+        icon={<LoginOutlined />}
+        loading={working}
+        disabled={working || attemptExpired || (sliderBlocked && !canContinueCaptcha)}
+        onClick={onSubmit}
+      >
+        {submitLabel}
+      </Button>
+    </>
+  );
+
+  const renderDeviceImport = () => (
+    <Flex vertical gap={10}>
+      <div>
+        <Text strong style={{ display: 'block', fontSize: 13, marginBottom: 6 }}>
+          手机设备档案 JSON
+        </Text>
+        <Input.TextArea
+          rows={5}
+          spellCheck={false}
+          disabled={working}
+          placeholder='粘贴 cmcc_session_<手机号>.json 全文：{"phone":"138…","xk":"…","template":{…}}'
+          value={deviceProfile}
+          onChange={(event) => onDeviceProfileChange(event.target.value)}
+        />
+      </div>
+      <Button block icon={<LoginOutlined />} disabled={working} onClick={onDeviceLogin}>
+        无短信登录
+      </Button>
+      <Text type="secondary" style={{ fontSize: 11.5, lineHeight: '16px' }}>
+        官方认作手机同一台设备：只续会话、不新建设备，所以不会把手机 APP 挤下线；之后凭据到期也会自动现签，不再需要短信。
+      </Text>
+    </Flex>
+  );
 
   return (
     <div ref={cardRef} className={embedded ? undefined : 'ws-acct-login-sticky'}>
@@ -119,7 +270,7 @@ export function AccountLoginForm({
                 {reloginTarget ? '重新登录账号' : '添加登录账号'}
               </Text>
               <Text type="secondary" style={{ fontSize: 11.5, fontWeight: 400, lineHeight: '16px' }}>
-                {reloginTarget ? '短信验证后自动更新全部关联会话' : '已有有效登录将自动复用'}
+                {reloginTarget ? '短信验证后自动更新全部关联会话' : '验证码登录或导入设备档案，两种方式都可用'}
               </Text>
             </Flex>
           </Flex>
@@ -163,162 +314,46 @@ export function AccountLoginForm({
             </div>
           )}
 
-          {!reloginTarget && (
-            <>
-              <div>
-                <Flex align="center" justify="space-between" style={{ marginBottom: 6 }}>
-                  <Text strong style={{ fontSize: 13 }}>
-                    账号备注
-                  </Text>
-                  <Text type="secondary" style={{ fontSize: 11.5 }}>
-                    可选
-                  </Text>
-                </Flex>
-                <Input
-                  size="large"
-                  allowClear
-                  prefix={<TagOutlined style={{ color: token.colorTextTertiary }} />}
-                  maxLength={40}
-                  placeholder="例如：常用号码"
-                  disabled={working}
-                  value={remark}
-                  onChange={(event) => onRemarkChange(event.target.value)}
-                />
-              </div>
-              <div>
-                <Text strong style={{ display: 'block', fontSize: 13, marginBottom: 6 }}>
-                  手机号
-                </Text>
-                <Input
-                  size="large"
-                  allowClear
-                  className="tabular-nums"
-                  prefix={<MobileOutlined style={{ color: token.colorTextTertiary }} />}
-                  suffix={
-                    phoneReady ? (
-                      <CheckCircleFilled style={{ color: token.colorSuccess }} />
-                    ) : undefined
-                  }
-                  type="tel"
-                  inputMode="numeric"
-                  autoComplete="tel-national"
-                  maxLength={11}
-                  placeholder="输入 11 位中国移动手机号"
-                  disabled={working}
-                  value={phone}
-                  onChange={(event) => onPhoneChange(event.target.value)}
-                />
-              </div>
-            </>
-          )}
-
-          <div>
-            <Text strong style={{ display: 'block', fontSize: 13, marginBottom: 6 }}>
-              短信验证码
-            </Text>
-            <Flex gap={8}>
-              <Input
-                size="large"
-                className="tabular-nums"
-                prefix={<SafetyOutlined style={{ color: token.colorTextTertiary }} />}
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                maxLength={6}
-                placeholder="6 位验证码"
-                disabled={
-                  working
-                  || Boolean(currentAttempt?.sliderRequired && !attemptExpired)
-                  || Boolean(currentAttempt?.loginComplete)
-                }
-                value={code}
-                style={{ flex: 1, minWidth: 0 }}
-                onChange={(event) => onCodeChange(event.target.value)}
-                onPressEnter={onSubmit}
-              />
-              <Button
-                size="large"
-                color={canSendHighlight ? 'primary' : 'default'}
-                variant={canSendHighlight ? 'filled' : 'outlined'}
-                disabled={working || waitSeconds > 0}
-                style={{ flexShrink: 0, paddingInline: 14 }}
-                onClick={onSendSms}
-              >
-                {waitSeconds > 0
-                  ? `${waitSeconds} 秒后重发`
-                  : reloginTarget || sliderBlocked
-                    ? '重新发送验证码'
-                    : '获取验证码'}
-              </Button>
-            </Flex>
-          </div>
-
-          {sliderBlocked && !showCaptchaFrame && (
-            <Alert
-              type="warning"
-              showIcon
-              title={
-                currentAttempt?.sliderMessage
-                || (currentAttempt?.paused
-                  ? '已取消验证。点击“继续滑块验证”可继续本次登录。'
-                  : '本次验证已停止，请稍后主动重新获取验证码。')
-              }
+          {reloginTarget ? (
+            <Flex vertical gap={14}>{renderSmsFields()}</Flex>
+          ) : (
+            <Tabs
+              activeKey={loginMode}
+              onChange={(key) => setLoginMode(key as 'sms' | 'device')}
+              tabBarStyle={{ marginBottom: 14 }}
+              items={[
+                {
+                  key: 'sms',
+                  label: (
+                    <span>
+                      <SafetyOutlined /> 验证码登录
+                    </span>
+                  ),
+                  disabled: working,
+                  children: (
+                    <Flex vertical gap={14}>
+                      {renderAccountFields()}
+                      {renderSmsFields()}
+                    </Flex>
+                  ),
+                },
+                {
+                  key: 'device',
+                  label: (
+                    <span>
+                      <ImportOutlined /> 导入登录
+                    </span>
+                  ),
+                  disabled: working,
+                  children: (
+                    <Flex vertical gap={14}>
+                      {renderAccountFields()}
+                      {renderDeviceImport()}
+                    </Flex>
+                  ),
+                },
+              ]}
             />
-          )}
-
-          {showCaptchaFrame && currentAttempt?.challenge && (
-            <LoginCaptchaFrame
-              challengeId={currentAttempt.challenge.id}
-              disabled={working}
-              onSuccess={onCaptchaSuccess}
-              onCancel={onCaptchaCancel}
-            />
-          )}
-
-          <Button
-            type="primary"
-            size="large"
-            block
-            icon={<LoginOutlined />}
-            loading={working}
-            disabled={working || attemptExpired || (sliderBlocked && !canContinueCaptcha)}
-            onClick={onSubmit}
-          >
-            {submitLabel}
-          </Button>
-
-          {!reloginTarget && (
-            <div>
-              <Button
-                type="link"
-                size="small"
-                style={{ paddingInline: 0, height: 'auto', whiteSpace: 'normal', textAlign: 'left' }}
-                icon={<ImportOutlined />}
-                disabled={working}
-                onClick={() => setDeviceOpen((open) => !open)}
-              >
-                {deviceOpen
-                  ? '收起手机设备档案登录'
-                  : '用手机设备档案登录（不发短信，不影响手机 APP）'}
-              </Button>
-              {deviceOpen && (
-                <Flex vertical gap={8} style={{ marginTop: 6 }}>
-                  <Input.TextArea
-                    rows={4}
-                    spellCheck={false}
-                    disabled={working}
-                    placeholder='粘贴 cmcc_session_<手机号>.json 全文：{"phone":"138…","xk":"…","template":{…}}'
-                    value={deviceProfile}
-                    onChange={(event) => onDeviceProfileChange(event.target.value)}
-                  />
-                  <Button block icon={<LoginOutlined />} disabled={working} onClick={onDeviceLogin}>
-                    无短信登录
-                  </Button>
-                  <Text type="secondary" style={{ fontSize: 11.5, lineHeight: '16px' }}>
-                    官方认作手机同一台设备：只续会话、不新建设备，所以不会把手机 APP 挤下线；之后凭据到期也会自动现签，不再需要短信。
-                  </Text>
-                </Flex>
-              )}
-            </div>
           )}
 
           {feedback && (

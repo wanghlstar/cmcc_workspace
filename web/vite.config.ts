@@ -37,6 +37,10 @@ export default defineConfig({
         recharge: resolve(rootDir, 'src/entries/recharge.tsx'),
         access: resolve(rootDir, 'src/entries/access.tsx'),
         'feature-disabled': resolve(rootDir, 'src/entries/feature-disabled.tsx'),
+        assess: resolve(rootDir, 'src/entries/assess.tsx'),
+        seed: resolve(rootDir, 'src/entries/seed.tsx'),
+        'diy-activity': resolve(rootDir, 'src/entries/diy.tsx'),
+        cmlive: resolve(rootDir, 'src/entries/cmlive.tsx'),
       },
       output: {
         manualChunks(id) {

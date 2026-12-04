@@ -31,6 +31,10 @@ ROUTES: dict[str, str] = {
     'mobile-rights': 'src/entries/mobile-rights.tsx',
     'member-benefits': 'src/entries/member-benefits.tsx',
     'recharge': 'src/entries/recharge.tsx',
+    'assess': 'src/entries/assess.tsx',
+    'seed': 'src/entries/seed.tsx',
+    'diy-activity': 'src/entries/diy.tsx',
+    'cmlive': 'src/entries/cmlive.tsx',
     'access': 'src/entries/access.tsx',
     'feature-disabled': 'src/entries/feature-disabled.tsx',
 }
@@ -51,6 +55,10 @@ DEFAULT_ENABLED_ROUTES = frozenset((
     'mobile-rights',
     'member-benefits',
     'recharge',
+    'assess',
+    'seed',
+    'diy-activity',
+    'cmlive',
     'access',
     'feature-disabled',
 ))
@@ -70,6 +78,10 @@ SPA_ROUTE_KEYS = (
     'mobile-rights',
     'member-benefits',
     'recharge',
+    'assess',
+    'seed',
+    'diy-activity',
+    'cmlive',
 )
 
 

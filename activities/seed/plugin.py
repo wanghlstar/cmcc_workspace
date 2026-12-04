@@ -1,5 +1,7 @@
 """AI豆苗养成记活动插件：本地页面完成签到、任务与自动设置。"""
-from flask import Blueprint, jsonify, render_template, request
+from flask import Blueprint, jsonify, request
+
+from workspace.ui_assets import render_ui_page
 
 from .client import SeedError
 from .scheduler import SCOPE, SeedScheduler
@@ -44,7 +46,8 @@ def register(app, credentials, accounts, storage):
 
     @blueprint.get('/seed')
     def page():
-        return render_template('seed.html')
+        return render_ui_page('seed', 'seed.html', title='AI豆苗养成记 · 本地工具台',
+                             workspace='seed', feature='seed')
 
     @blueprint.get('/api/seed/status')
     def status():

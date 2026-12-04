@@ -1,5 +1,7 @@
 """评价有礼活动插件：本地页面完成评价、兑换与自动设置。"""
-from flask import Blueprint, jsonify, render_template, request
+from flask import Blueprint, jsonify, request
+
+from workspace.ui_assets import render_ui_page
 
 from .client import AssessError
 from .scheduler import AssessScheduler, SCOPE
@@ -43,7 +45,8 @@ def register(app, credentials, accounts, storage):
 
     @blueprint.get('/assess')
     def page():
-        return render_template('assess.html')
+        return render_ui_page('assess', 'assess.html', title='评价有礼 · 本地工具台',
+                             workspace='assess', feature='assess')
 
     @blueprint.get('/api/assess/status')
     def status():

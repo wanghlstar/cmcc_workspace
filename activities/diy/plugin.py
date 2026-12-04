@@ -1,5 +1,7 @@
 """通用活动任务插件：配置活动页、跑 diyTask 与 diyLottery。"""
-from flask import Blueprint, jsonify, render_template, request
+from flask import Blueprint, jsonify, request
+
+from workspace.ui_assets import render_ui_page
 
 from .client import DiyError
 from .scheduler import SCOPE, DiyScheduler
@@ -43,7 +45,8 @@ def register(app, credentials, accounts, storage):
 
     @blueprint.get('/diy-activity')
     def page():
-        return render_template('diy.html')
+        return render_ui_page('diy-activity', 'diy.html', title='通用活动任务 · 本地工具台',
+                             workspace='diy-activity', feature='diy-activity')
 
     @blueprint.get('/api/diy/status')
     def status():

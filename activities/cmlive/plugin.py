@@ -1,5 +1,7 @@
 """追剧领福利活动插件：本地页面完成打卡、视频任务与周日抽奖。"""
-from flask import Blueprint, jsonify, render_template, request
+from flask import Blueprint, jsonify, request
+
+from workspace.ui_assets import render_ui_page
 
 from .client import CmliveError
 from .scheduler import SCOPE, CmliveScheduler
@@ -44,7 +46,8 @@ def register(app, credentials, accounts, storage):
 
     @blueprint.get('/cmlive')
     def page():
-        return render_template('cmlive.html')
+        return render_ui_page('cmlive', 'cmlive.html', title='追剧领福利 · 本地工具台',
+                             workspace='cmlive', feature='cmlive')
 
     @blueprint.get('/api/cmlive/status')
     def status():

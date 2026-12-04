@@ -290,7 +290,7 @@ export function NavigationMenu({
       return;
     }
     onNavigate?.();
-    navigateWorkspace(href);
+    navigateWorkspace(href, { skipViewTransition: true });
   };
 
   return (

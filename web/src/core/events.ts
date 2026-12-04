@@ -72,14 +72,20 @@ export function buildAccountManagerUrl(detail: OpenAccountManagerDetail = {}): s
   return qs ? `/accounts?${qs}` : '/accounts';
 }
 
-let spaNavigator: ((url: string) => boolean) | null = null;
+export interface SpaNavigateOptions {
+  skipViewTransition?: boolean;
+}
 
-export function registerSpaNavigator(handler: ((url: string) => boolean) | null): void {
+let spaNavigator: ((url: string, options?: SpaNavigateOptions) => boolean) | null = null;
+
+export function registerSpaNavigator(
+  handler: ((url: string, options?: SpaNavigateOptions) => boolean) | null,
+): void {
   spaNavigator = handler;
 }
 
-export function navigateWorkspace(url: string): void {
-  if (spaNavigator?.(url)) return;
+export function navigateWorkspace(url: string, options?: SpaNavigateOptions): void {
+  if (spaNavigator?.(url, options)) return;
   window.location.assign(url);
 }
 

@@ -563,7 +563,7 @@ export function WorkspaceApp({ initialRouteKey, initialComponent }: WorkspaceApp
   );
 
   useEffect(() => {
-    registerSpaNavigator(navigate);
+    registerSpaNavigator((url, options) => navigate(url, options));
     return () => registerSpaNavigator(null);
   }, [navigate]);
 
@@ -587,7 +587,9 @@ export function WorkspaceApp({ initialRouteKey, initialComponent }: WorkspaceApp
       const hrefAttr = anchor.getAttribute('href');
       if (!hrefAttr || hrefAttr.startsWith('#') || hrefAttr.startsWith('javascript:')) return;
 
-      const skipViewTransition = Boolean(anchor.closest('.ant-drawer, .ant-modal'));
+      const skipViewTransition = Boolean(
+        anchor.closest('.ant-layout-sider, .ant-drawer, .ant-modal'),
+      );
       if (navigate(anchor.href, { skipViewTransition })) {
         event.preventDefault();
       }

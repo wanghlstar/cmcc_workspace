@@ -37,6 +37,7 @@ EXPECTED_URL_RULES = (
     ('/accounts', 'account_center', ('GET',)),
     ('/activities/assess/static/<path:filename>', 'assess.static', ('GET',)),
     ('/activities/cloud-tasks/static/<path:filename>', 'cloud_tasks.static', ('GET',)),
+    ('/activities/cmlive/static/<path:filename>', 'cmlive.static', ('GET',)),
     ('/activities/daily-gold/static/<path:filename>', 'daily_gold.static', ('GET',)),
     ('/activities/diy/static/<path:filename>', 'diy.static', ('GET',)),
     ('/activities/lingxi-kouling/static/<path:filename>', 'lingxi_kouling.static', ('GET',)),
@@ -80,6 +81,10 @@ EXPECTED_URL_RULES = (
     ('/api/cloud-tasks/status', 'cloud_tasks.status', ('GET',)),
     ('/api/cloud-tasks/survey', 'cloud_tasks.survey_questions', ('GET',)),
     ('/api/cloud-tasks/survey', 'cloud_tasks.survey_submit', ('POST',)),
+    ('/api/cmlive/run', 'cmlive.run', ('POST',)),
+    ('/api/cmlive/settings', 'cmlive.settings', ('POST',)),
+    ('/api/cmlive/status', 'cmlive.status', ('GET',)),
+
     ('/api/conversation/new', 'new_conversation', ('POST',)),
     ('/api/coupons', 'coupon_list', ('GET',)),
     ('/api/coupons/accounts', 'coupon_accounts', ('GET',)),
@@ -205,6 +210,7 @@ EXPECTED_URL_RULES = (
     ('/checkin', 'checkin_page', ('GET',)),
     ('/checkin/wechat', 'wechat_checkin.page', ('GET',)),
     ('/cloud-tasks', 'cloud_tasks.page', ('GET',)),
+    ('/cmlive', 'cmlive.page', ('GET',)),
     ('/coupon-verification/<path:resource>', 'coupon_verification_proxy', ('GET', 'POST')),
     ('/coupons', 'coupons_page', ('GET',)),
     ('/daily-gold', 'daily_gold.page', ('GET',)),
@@ -348,7 +354,7 @@ class RM27BackendModularizationTests(unittest.TestCase):
                 for rule in app.url_map.iter_rules()
             )
         )
-        self.assertEqual(len(actual_rules), 195)
+        self.assertEqual(len(actual_rules), 200)
         self.assertEqual(actual_rules, EXPECTED_URL_RULES)
 
         actual_extensions = tuple(sorted(app.extensions.keys()))

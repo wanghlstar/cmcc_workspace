@@ -12,7 +12,7 @@ from workspace.accounts.storage import LoginStorageError
 
 PLATFORM_ID = 'account-automation'
 FEATURES = {'star-day': '星动日', 'daily-gold': '天天转金喜', 'net-age': '网龄惊喜礼',
-            'seed': 'AI豆苗养成记'}
+            'seed': 'AI豆苗养成记', 'cmlive': '追剧领福利'}
 
 
 class AccountAutomation:

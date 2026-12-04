@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>追剧领福利 · 本地工具台</title><link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/static/portal.css"><link rel="stylesheet" href="/static/workspace.css">
+  <link rel="stylesheet" href="/activities/cmlive/static/cmlive.css">
+  <script src="/static/account-window.js" defer></script><script src="/static/workspace.js" defer></script>
+  <script src="/activities/cmlive/static/cmlive.js" defer></script>
+  <link rel="stylesheet" href="/static/mobile.css?v=mobile-1">
+  <script src="/static/mobile.js?v=mobile-1" defer></script>
+  {% include 'theme_head.html' %}
+</head>
+<body class="workspace-app" data-workspace="cmlive">
+<main class="portal-shell cmlive-shell">
+  <section class="cmlive-heading">
+    <div>
+      <div class="cmlive-period"><span class="cmlive-limited">每日任务</span><span id="cmlive-period">打卡 + 看视频 · 周日抽奖</span></div>
+      <h1>追剧领福利</h1>
+      <p>每日打卡；完成「看精彩视频」任务各 +1 次抽奖机会（每周最多 8 次、周日可做 2 次）；抽奖仅周日开放。</p>
+    </div>
+    <div class="cmlive-heading-actions">
+      <button id="cmlive-refresh" class="portal-quiet" type="button">刷新</button>
+      <button id="cmlive-configure" class="portal-secondary" type="button">自动设置</button>
+    </div>
+  </section>
+  <p id="cmlive-warning" class="cmlive-notice" role="status" hidden></p>
+  <p id="cmlive-feedback" class="cmlive-feedback" role="status" hidden></p>
+  <div class="workspace-account-layout">
+    {% with account_table="cmlive-accounts" %}{% include "workspace_account_index.html" %}{% endwith %}
+    <div class="workspace-account-content">
+      <section class="cmlive-panel" aria-label="追剧领福利账号状态">
+        <div class="cmlive-toolbar">
+          <div><h2>共享账号 <span id="cmlive-total">—</span></h2><p id="cmlive-auto-summary">正在读取各账号状态…</p></div>
+        </div>
+        <div class="cmlive-table-wrap">
+          <table class="cmlive-table" aria-label="追剧领福利账号状态">
+            <colgroup><col class="cmlive-col-account"><col class="cmlive-col-state"><col class="cmlive-col-balance"><col class="cmlive-col-message"><col class="cmlive-col-actions"></colgroup>
+            <thead><tr><th scope="col">账号</th><th scope="col">今日</th><th scope="col">抽奖次数</th><th scope="col">最近结果</th><th scope="col">操作</th></tr></thead>
+            <tbody id="cmlive-accounts"><tr><td colspan="5" class="cmlive-empty">正在读取各账号状态…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="cmlive-panel-footer"><span id="cmlive-sync">北京时间</span><span>已完成的视频任务不会重复提交</span></div>
+      </section>
+      <details class="cmlive-rules"><summary>活动规则</summary><p id="cmlive-rules-text"></p></details>
+    </div>
+  </div>
+</main>
+<dialog id="cmlive-settings" aria-labelledby="cmlive-settings-title"><form id="cmlive-settings-form">
+  <div class="cmlive-dialog-heading"><div><h2 id="cmlive-settings-title">自动任务设置</h2><p>应用于所有有效账号，无需逐个选择。</p></div><button id="cmlive-settings-close" class="portal-quiet" type="button" aria-label="关闭">×</button></div>
+  <label class="cmlive-toggle"><span><strong>每日自动打卡与视频任务</strong><small>晚启动或账号恢复登录后，补做当天尚未完成的打卡与视频任务。</small></span><input id="cmlive-enabled" type="checkbox" role="switch" checked></label>
+  <div class="cmlive-field"><label for="cmlive-start-time">每日开始时间 <small>北京时间</small></label><input id="cmlive-start-time" type="time" value="09:40" required></div>
+  <p class="cmlive-note">抽奖次数仅周日开放、过期作废，周日晚间会自动抽完。</p>
+  <p id="cmlive-settings-error" class="cmlive-feedback" role="alert" hidden></p>
+  <div class="cmlive-dialog-actions"><button id="cmlive-settings-cancel" class="portal-quiet" type="button">取消</button><button id="cmlive-settings-save" class="portal-primary" type="submit">保存设置</button></div>
+</form></dialog>
+</body>
+</html>

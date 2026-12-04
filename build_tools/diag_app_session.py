@@ -14,8 +14,8 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from workspace.accounts.login import (AUTO_LOGIN_PATH, REFRESH_PATH, AppLoginError,
-                                      AppLoginSession, encrypt_phone)
+from workspace.accounts.login import (AUTH_REFRESH_PATH, AUTO_LOGIN_PATH, REFRESH_PATH,
+                                      AppLoginError, AppLoginSession, encrypt_phone)
 from workspace.accounts.storage import DatabaseLoginStorage
 
 SUMMARY_KEYS = ('sn', 'sv', 'cv', 'xc', 'nt', 'sb')
@@ -76,8 +76,20 @@ def main() -> int:
             'profile': record.get('profile') or {}, 'app_context': context,
         })
         print('refreshSession →', probe(session, REFRESH_PATH, {'cellNum': phone}))
-        print('autoLogin →', probe(session, device.get('autoLoginPath') or AUTO_LOGIN_PATH,
-                                   auto_login_body(session, device)))
+        print('autoLogin(uamrandcodelogin) →',
+              probe(session, '/biz-orange/LN/uamrandcodelogin/autoLogin', auto_login_body(session, device)))
+        print('autoLogin(uamonekeylogin) →',
+              probe(session, '/biz-orange/LN/uamonekeylogin/autoLogin', auto_login_body(session, device)))
+        if context.get('refreshToken'):
+            refresh_body = {
+                'cellNum': encrypt_phone(phone), 'imei': '', 'devToken': '', 'sendSmsFlag': '0',
+                'loginType': '80028' if 'sessiontype=' in record['cookie'].lower() else '60028',
+                'refreshToken': context['refreshToken'], 'pageUrl': 'ZF10000', 'channelId': '1',
+                'reqSource': 'appStart',
+            }
+            print('凭证续期(refreshToken) →', probe(session, AUTH_REFRESH_PATH, refresh_body))
+        else:
+            print('凭证续期(refreshToken) → 无 refreshToken')
     return 0
 
 

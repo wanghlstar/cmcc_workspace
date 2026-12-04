@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AI豆苗养成记 · 本地工具台</title><link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/static/portal.css"><link rel="stylesheet" href="/static/workspace.css">
+  <link rel="stylesheet" href="/activities/seed/static/seed.css">
+  <script src="/static/account-window.js" defer></script><script src="/static/workspace.js" defer></script>
+  <script src="/activities/seed/static/seed.js" defer></script>
+  <link rel="stylesheet" href="/static/mobile.css?v=mobile-1">
+  <script src="/static/mobile.js?v=mobile-1" defer></script>
+  {% include 'theme_head.html' %}
+</head>
+<body class="workspace-app" data-workspace="seed">
+<main class="portal-shell seed-shell">
+  <section class="seed-heading">
+    <div>
+      <div class="seed-period"><span class="seed-limited">每日任务</span><span id="seed-period">签到 + 浏览/分享任务</span></div>
+      <h1>AI豆苗养成记</h1>
+      <p>每日签到 + 浏览/分享任务赚阳光值，任务完成后自动领取；订购与邀请好友需真实操作，不代做。</p>
+    </div>
+    <div class="seed-heading-actions">
+      <button id="seed-refresh" class="portal-quiet" type="button">刷新</button>
+      <button id="seed-configure" class="portal-secondary" type="button">自动设置</button>
+    </div>
+  </section>
+  <p id="seed-warning" class="seed-notice" role="status" hidden></p>
+  <p id="seed-feedback" class="seed-feedback" role="status" hidden></p>
+  <div class="workspace-account-layout">
+    {% with account_table="seed-accounts" %}{% include "workspace_account_index.html" %}{% endwith %}
+    <div class="workspace-account-content">
+      <section class="seed-panel" aria-label="AI豆苗账号状态">
+        <div class="seed-toolbar">
+          <div><h2>共享账号 <span id="seed-total">—</span></h2><p id="seed-auto-summary">正在读取各账号状态…</p></div>
+        </div>
+        <div class="seed-table-wrap">
+          <table class="seed-table" aria-label="AI豆苗账号状态">
+            <colgroup><col class="seed-col-account"><col class="seed-col-state"><col class="seed-col-balance"><col class="seed-col-message"><col class="seed-col-actions"></colgroup>
+            <thead><tr><th scope="col">账号</th><th scope="col">今日</th><th scope="col">阳光值</th><th scope="col">最近结果</th><th scope="col">操作</th></tr></thead>
+            <tbody id="seed-accounts"><tr><td colspan="5" class="seed-empty">正在读取各账号状态…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="seed-panel-footer"><span id="seed-sync">北京时间</span><span>已上报的任务不会重复提交</span></div>
+      </section>
+      <details class="seed-rules"><summary>活动规则</summary><p id="seed-rules-text"></p></details>
+    </div>
+  </div>
+</main>
+<dialog id="seed-settings" aria-labelledby="seed-settings-title"><form id="seed-settings-form">
+  <div class="seed-dialog-heading"><div><h2 id="seed-settings-title">自动任务设置</h2><p>应用于所有有效账号，无需逐个选择。</p></div><button id="seed-settings-close" class="portal-quiet" type="button" aria-label="关闭">×</button></div>
+  <label class="seed-toggle"><span><strong>每日自动签到与任务</strong><small>晚启动或账号恢复登录后，补做当天尚未完成的任务。</small></span><input id="seed-enabled" type="checkbox" role="switch" checked></label>
+  <div class="seed-field"><label for="seed-start-time">每日开始时间 <small>北京时间</small></label><input id="seed-start-time" type="time" value="09:30" required></div>
+  <p class="seed-note">已上报的任务不会重复提交；阳光值由官方活动页统计，领取失败可稍后手动重试。</p>
+  <p id="seed-settings-error" class="seed-feedback" role="alert" hidden></p>
+  <div class="seed-dialog-actions"><button id="seed-settings-cancel" class="portal-quiet" type="button">取消</button><button id="seed-settings-save" class="portal-primary" type="submit">保存设置</button></div>
+</form></dialog>
+</body>
+</html>

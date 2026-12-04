@@ -11,7 +11,8 @@ from threading import RLock
 from workspace.accounts.storage import LoginStorageError
 
 PLATFORM_ID = 'account-automation'
-FEATURES = {'star-day': '星动日', 'daily-gold': '天天转金喜', 'net-age': '网龄惊喜礼'}
+FEATURES = {'star-day': '星动日', 'daily-gold': '天天转金喜', 'net-age': '网龄惊喜礼',
+            'seed': 'AI豆苗养成记'}
 
 
 class AccountAutomation:

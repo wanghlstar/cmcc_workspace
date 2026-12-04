@@ -40,6 +40,7 @@ class AccountAutomationStoreTests(unittest.TestCase):
         automation.switch('net-age', ID, False)
         row = automation.public([ACCOUNT])[0]
         self.assertEqual(set(row['switches']), set(FEATURES))
+        self.assertIn('seed', row['switches'])
         self.assertFalse(row['switches']['net-age'])
         self.assertTrue(row['switches']['star-day'])
         self.assertEqual((row['name'], row['phone_masked']), ('主号', '138****0000'))

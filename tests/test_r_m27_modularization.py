@@ -39,6 +39,7 @@ EXPECTED_URL_RULES = (
     ('/activities/cloud-tasks/static/<path:filename>', 'cloud_tasks.static', ('GET',)),
     ('/activities/daily-gold/static/<path:filename>', 'daily_gold.static', ('GET',)),
     ('/activities/lingxi-kouling/static/<path:filename>', 'lingxi_kouling.static', ('GET',)),
+    ('/activities/seed/static/<path:filename>', 'seed.static', ('GET',)),
     ('/activities/seven-day/static/<path:filename>', 'seven_day.static', ('GET',)),
     ('/activities/sunday-drama/static/<path:filename>', 'sunday_drama.static', ('GET',)),
     ('/activities/wechat-checkin/static/<path:filename>', 'wechat_checkin.static', ('GET',)),
@@ -159,6 +160,9 @@ EXPECTED_URL_RULES = (
     ('/api/platforms/<platform_id>/delete', 'delete_platform', ('POST',)),
     ('/api/platforms/<platform_id>/package', 'download_package', ('GET',)),
     ('/api/platforms/packages', 'install_package', ('POST',)),
+    ('/api/seed/run', 'seed.run', ('POST',)),
+    ('/api/seed/settings', 'seed.settings', ('POST',)),
+    ('/api/seed/status', 'seed.status', ('GET',)),
     ('/api/services/cancel/confirm', 'services_cancel', ('POST',)),
     ('/api/services/cancel/prepare', 'services_cancel', ('POST',)),
     ('/api/services/cancel/sms', 'services_cancel', ('POST',)),
@@ -211,6 +215,7 @@ EXPECTED_URL_RULES = (
     ('/monthly-coupon', 'monthly_coupon_page', ('GET',)),
     ('/net-age', 'net_age_page', ('GET',)),
     ('/platforms', 'platforms_page', ('GET',)),
+    ('/seed', 'seed.page', ('GET',)),
     ('/seven-day', 'seven_day.page', ('GET',)),
     ('/star-day', 'star_day_page', ('GET',)),
     ('/static/<path:filename>', 'static', ('GET',)),
@@ -338,7 +343,7 @@ class RM27BackendModularizationTests(unittest.TestCase):
                 for rule in app.url_map.iter_rules()
             )
         )
-        self.assertEqual(len(actual_rules), 185)
+        self.assertEqual(len(actual_rules), 190)
         self.assertEqual(actual_rules, EXPECTED_URL_RULES)
 
         actual_extensions = tuple(sorted(app.extensions.keys()))

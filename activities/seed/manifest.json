@@ -1,0 +1,9 @@
+{
+  "format_version": 1,
+  "version": "1.0.0",
+  "id": "seed",
+  "title": "AI豆苗养成记",
+  "home": "/seed",
+  "module": "activities.seed.plugin",
+  "temporary": false
+}

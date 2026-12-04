@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import re
 
-from workspace.http_transport import requests
+from workspace.http_transport import RequestException, requests
 
 from activities.diy.client import BASE, DiyClient, DiyError, read_code
 
@@ -67,7 +67,7 @@ class CmliveClient:
             else:
                 response = client.post(BASE + path, json={}, headers=DiyClient._headers(referer), timeout=(10, 25))
             return response.json()
-        except requests.RequestException as error:
+        except RequestException as error:
             raise CmliveError('连接活动接口失败，本次没有自动重试。', 'NETWORK_ERROR', 502,
                               uncertain=writing) from error
         except ValueError as error:
@@ -145,7 +145,7 @@ class CmliveClient:
             reply = client.get(CMLIVE_BASE + path, params=params,
                                headers=self._video_headers(referer, jwt), timeout=(10, 30))
             return reply.json()
-        except requests.RequestException as error:
+        except RequestException as error:
             raise CmliveError('连接视频站失败，本次没有自动重试。', 'NETWORK_ERROR', 502, uncertain=True) from error
         except ValueError as error:
             raise CmliveError('视频站响应无法解析，请稍后主动重试。', 'UPSTREAM_FORMAT', 502,

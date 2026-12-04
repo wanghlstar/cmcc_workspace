@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 from recharge.cmcc import APP_UA
 from workspace.feature_runtime import feature_running
-from workspace.http_transport import requests
+from workspace.http_transport import RequestException, requests
 
 ORIGIN = 'https://wx.10086.cn'
 BASE = ORIGIN + '/qwhdhub'
@@ -133,7 +133,7 @@ class DiyClient:
             else:
                 response = client.post(ORIGIN + path, json=body or {}, headers=self._headers(referer),
                                        timeout=(10, 25))
-        except requests.RequestException as error:
+        except RequestException as error:
             raise DiyError('连接活动接口失败，本次没有自动重试。', 'NETWORK_ERROR', 502,
                            uncertain=writing) from error
         try:

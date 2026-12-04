@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 from recharge.cmcc import APP_UA
 from workspace.feature_runtime import feature_running
-from workspace.http_transport import requests
+from workspace.http_transport import RequestException, requests
 
 ORIGIN = 'https://wx.10086.cn'
 BASE = ORIGIN + '/qwhdhub'
@@ -148,7 +148,7 @@ class AssessClient:
                 response = client.get(BASE + path, params=params, headers=headers, timeout=(10, 25))
             else:
                 response = client.post(BASE + path, json=params or {}, headers=headers, timeout=(10, 25))
-        except requests.RequestException as error:
+        except RequestException as error:
             raise AssessError('连接评价活动失败，本次没有自动重试。', 'NETWORK_ERROR', 502,
                               uncertain=writing) from error
         try:

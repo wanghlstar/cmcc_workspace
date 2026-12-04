@@ -22,7 +22,7 @@ import re
 import uuid
 
 from workspace.feature_runtime import feature_running
-from workspace.http_transport import requests
+from workspace.http_transport import RequestException, requests
 
 ORIGIN = 'https://dev.coc.10086.cn'
 BASE = ORIGIN + '/coc3/coc3-market-activity'
@@ -125,7 +125,7 @@ class SeedClient:
         try:
             response = client.post(BASE + path, json=body, timeout=(10, 30))
             value = response.json()
-        except requests.RequestException as error:
+        except RequestException as error:
             raise SeedError('连接 AI豆苗活动失败，本次没有自动重试。', 'NETWORK_ERROR', 502,
                             uncertain=writing) from error
         except ValueError as error:

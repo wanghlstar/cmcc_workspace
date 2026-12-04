@@ -54,7 +54,7 @@ export function AccountStatsHeader({
           </span>
           <div style={{ minWidth: 0 }}>
             <Title level={3} style={{ margin: 0, lineHeight: '28px' }}>
-              共享账号管理
+              登录账号管理
             </Title>
             <Text type="secondary" style={{ fontSize: 13 }}>
               统一管理登录态、备注与会话校验，工作台各业务模块与定时任务直接复用。
@@ -93,7 +93,7 @@ export function AccountStatsHeader({
           </span>
           <Flex vertical gap={2} style={{ minWidth: 0 }}>
             <Text type="secondary" style={{ fontSize: 12 }}>
-              共享账号总数
+              登录账号总数
             </Text>
             <Flex align="baseline" gap={4}>
               <Text strong className="tabular-nums" style={{ fontSize: 22, lineHeight: '26px' }}>

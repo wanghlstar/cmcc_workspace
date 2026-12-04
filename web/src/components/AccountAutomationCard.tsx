@@ -73,7 +73,7 @@ export function AccountAutomationCard() {
       {message && <Alert type="success" showIcon title={message} style={{ marginBottom: 12 }} />}
       {accounts.length === 0 ? (
         <Text type="secondary" style={{ fontSize: 12.5 }}>
-          共享账号池里还没有账号。
+          账号池里还没有账号。
         </Text>
       ) : (
         <Flex vertical gap={10}>

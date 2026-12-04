@@ -224,7 +224,7 @@ export function RechargeActivityTab({
           emptyText: (
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description="共享账号池为空，登录后会自动加入每周三领取。"
+              description="账号池为空，登录后会自动加入每周三领取。"
             />
           ),
         }}

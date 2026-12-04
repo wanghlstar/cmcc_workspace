@@ -383,7 +383,7 @@ export function HomePage() {
   const kpiCards = [
     {
       key: 'accounts',
-      label: '共享账号（有效 / 总数）',
+      label: '登录账号（有效 / 总数）',
       value: `${activeAccountCount} / ${accounts.length}`,
       caption:
         loginRequiredAccounts.length > 0
@@ -478,7 +478,7 @@ export function HomePage() {
           <Alert
             type="error"
             showIcon
-            title={`有 ${loginRequiredAccounts.length} 个共享账号需要重新验证`}
+            title={`有 ${loginRequiredAccounts.length} 个登录账号需要重新验证`}
             description="登录态失效将影响关联业务的定时执行，可在账号管理页面完成短信恢复，其余有效账号不受影响。"
             action={
               <Button
@@ -699,7 +699,7 @@ export function HomePage() {
             title={
               <Flex align="center" gap={8}>
                 <TeamOutlined aria-hidden="true" style={{ color: token.colorPrimary }} />
-                <span>共享账号池</span>
+                <span>登录账号</span>
                 <Tag color="blue" variant="filled" className="tabular-nums" style={{ marginInlineEnd: 0 }}>
                   {accounts.length}
                 </Tag>
@@ -719,7 +719,7 @@ export function HomePage() {
             {sortedAccounts.length === 0 ? (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description="暂无共享账号，点击右上角「管理」添加"
+                description="暂无登录账号，点击右上角「管理」添加"
               />
             ) : (
               <div

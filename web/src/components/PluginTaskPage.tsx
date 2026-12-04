@@ -162,7 +162,7 @@ export function PluginTaskPage({ title, description, base, activityMode, support
           columns={columns}
           dataSource={rows}
           pagination={false}
-          locale={{ emptyText: '共享账号池里还没有账号。' }}
+          locale={{ emptyText: '账号池里还没有账号。' }}
         />
       </Card>
       <Modal

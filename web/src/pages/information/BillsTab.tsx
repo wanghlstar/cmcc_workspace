@@ -321,7 +321,7 @@ export function BillsTab({
               !selectedAccount
                 ? refreshingAccounts
                   ? '正在读取共享账号…'
-                  : '共享账号池为空，请先通过账号管理添加账号。'
+                  : '账号池为空，请先通过账号管理添加账号。'
                 : errorMessage
                   ? '本次查询未完成，请点击“刷新信息”重试。'
                   : !month

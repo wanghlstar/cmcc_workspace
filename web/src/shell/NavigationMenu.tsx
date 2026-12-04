@@ -268,7 +268,7 @@ export function NavigationMenu({
     {
       key: '/accounts',
       icon: <TeamOutlined />,
-      label: renderMenuLabel('账号管理', '/accounts', undefined, collapsed, onNavigate),
+      label: renderMenuLabel('登录账号管理', '/accounts', undefined, collapsed, onNavigate),
     },
     {
       key: '/platforms',

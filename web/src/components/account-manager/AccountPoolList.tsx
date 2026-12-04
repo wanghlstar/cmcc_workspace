@@ -107,7 +107,7 @@ export function AccountPoolList({
       title={
         <Flex align="center" gap={8} wrap>
           <Text strong style={{ fontSize: 14 }}>
-            共享账号池
+            登录账号
           </Text>
           <Tag color="blue" variant="filled" className="tabular-nums" style={{ marginInlineEnd: 0 }}>
             {accountsCount}
@@ -154,7 +154,7 @@ export function AccountPoolList({
     >
       {loading && accountsCount === 0 ? (
         <Flex justify="center" style={{ padding: '44px 20px' }}>
-          <Spin description="正在读取共享账号…" />
+          <Spin description="正在读取登录账号…" />
         </Flex>
       ) : accountsCount === 0 ? (
         <div style={{ padding: '40px 20px' }}>

@@ -216,7 +216,7 @@ export function useAccountLoginFlow({
             ? '滑块已通过，正在核对登录结果…'
             : relogging
               ? '正在重新登录并更新共享凭据…'
-              : '正在登录并加入共享账号池…',
+              : '正在登录并加入账号池…',
         });
         const submitCode = captcha || attempt.loginComplete ? '' : code.trim();
         let result;
@@ -294,7 +294,7 @@ export function useAccountLoginFlow({
           text:
             relogging && result.message
               ? result.message
-              : '账号已加入共享账号池，各业务功能可直接选择使用。',
+              : '账号已加入账号池，各业务功能可直接选择使用。',
         });
         publishAccountsChanged();
         if (result.account) onLoginSuccessRef.current?.(result.account);

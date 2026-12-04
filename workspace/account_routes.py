@@ -42,7 +42,7 @@ def register_account_routes(app, coordinator: WorkspaceSessionCoordinator) -> No
     @app.get('/accounts')
     def account_center():
         coordinator.account()
-        return render_ui_page('accounts', 'accounts.html', title='账号管理 · 本地工具台', workspace='accounts')
+        return render_ui_page('accounts', 'accounts.html', title='登录账号管理 · 本地工具台', workspace='accounts')
 
     @app.get('/api/logins')
     def saved_logins():

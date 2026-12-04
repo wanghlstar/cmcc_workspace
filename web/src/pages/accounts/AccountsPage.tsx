@@ -23,7 +23,7 @@ export function AccountsPage() {
   }, []);
 
   return (
-    <WorkspaceShell title="账号管理">
+    <WorkspaceShell title="登录账号管理">
       <AccountManagerCore
         reloginRequest={initialParams.reloginRequest}
         focusRequest={initialParams.focusRequest}

@@ -496,7 +496,7 @@ export function DailyGoldPage() {
               locale={{
                 emptyText: accounts.length
                   ? '当前筛选下没有账号。'
-                  : '共享账号池为空，请先通过账号管理登录。',
+                  : '账号池为空，请先通过账号管理登录。',
               }}
             />
           </Flex>

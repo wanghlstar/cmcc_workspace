@@ -105,7 +105,7 @@ export function HeEquityPage() {
     const candidate = account || model?.accounts.find((row) => row.status === 'active' && !row.bound)
       || model?.accounts[0];
     if (!candidate) {
-      setError('共享账号池里还没有账号，请先到「账号管理」登录。');
+      setError('账号池里还没有账号，请先到「账号管理」登录。');
       return;
     }
     setBindTarget(candidate.id);
@@ -139,7 +139,7 @@ export function HeEquityPage() {
 
   const importAccounts = async () => {
     if (!bindTarget) {
-      setError('请选择共享账号池中的账号。');
+      setError('请选择账号池中的账号。');
       return;
     }
     if (!cookieText.trim()) {
@@ -348,7 +348,7 @@ export function HeEquityPage() {
             columns={columns}
             dataSource={rows}
             pagination={false}
-            locale={{ emptyText: '共享账号池里还没有账号，请先到「账号管理」登录。' }}
+            locale={{ emptyText: '账号池里还没有账号，请先到「账号管理」登录。' }}
           />
         </Card>
       </Flex>

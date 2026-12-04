@@ -46,8 +46,8 @@ const SPA_ROUTES: readonly SpaRouteSpec[] = [
     paths: ['/accounts'],
     workspace: 'accounts',
     feature: '',
-    title: '账号管理',
-    documentTitle: '账号管理 · 本地工具台',
+    title: '登录账号管理',
+    documentTitle: '登录账号管理 · 本地工具台',
     loader: () => import('../pages/accounts/AccountsPage').then((m) => ({ default: m.AccountsPage })),
   },
   {

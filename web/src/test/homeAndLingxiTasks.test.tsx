@@ -213,7 +213,7 @@ describe('P1 HomePage and LingxiTasksPage workflows', () => {
       </WorkspaceProviders>,
     );
 
-    expect(await screen.findByText('有 1 个共享账号需要重新验证')).toBeInTheDocument();
+    expect(await screen.findByText('有 1 个登录账号需要重新验证')).toBeInTheDocument();
     expect(screen.getByText('1 / 2')).toBeInTheDocument();
     expect(screen.getByText('查询本月话费余额')).toBeInTheDocument();
 

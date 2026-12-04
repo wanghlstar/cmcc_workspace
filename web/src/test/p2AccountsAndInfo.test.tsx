@@ -181,7 +181,7 @@ describe('P2: AccountManagerCore and InformationPage', () => {
       risk_token: 'valid-tok',
       challenge_id: 'chal-99',
     });
-    expect(await screen.findByText(/账号已加入共享账号池/)).toBeInTheDocument();
+    expect(await screen.findByText(/账号已加入账号池/)).toBeInTheDocument();
     await waitFor(() =>
       expect(onLoginSuccess).toHaveBeenCalledWith(expect.objectContaining({ id: 'acc-2' })),
     );
@@ -252,7 +252,7 @@ describe('P2: AccountManagerCore and InformationPage', () => {
     expect(screen.getByText('副卡号')).toBeInTheDocument();
 
     // Reset filter to all
-    fireEvent.click(screen.getByRole('button', { name: /共享账号总数/ }));
+    fireEvent.click(screen.getByRole('button', { name: /登录账号总数/ }));
     expect(screen.getByText('主力号')).toBeInTheDocument();
 
     // Edit remark inline and save

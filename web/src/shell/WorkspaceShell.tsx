@@ -748,7 +748,7 @@ function WorkspaceShellFrame({
                 className="tabular-nums"
               >
                 <Button icon={<TeamOutlined />} href={buildAccountManagerUrl()}>
-                  {isCompact ? '账号' : '共享账号'}
+                  {isCompact ? '账号' : '登录账号'}
                 </Button>
               </Badge>
             </Space>

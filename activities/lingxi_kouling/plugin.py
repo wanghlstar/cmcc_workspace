@@ -1,7 +1,9 @@
 """Lingxi kouling red-packet activity plugin reusing host QWHD and Lingxi sessions."""
 from __future__ import annotations
 
-from flask import Blueprint, jsonify, render_template, request
+from flask import Blueprint, jsonify, request
+
+from workspace.ui_assets import render_ui_page
 
 from features.checkin.client import CheckinClient, CheckinError
 from features.lingxi.client import exchange_cookie, verify_token
@@ -106,7 +108,13 @@ def register(app, credentials, accounts, storage):
 
     @blueprint.get('/lingxi-kouling')
     def page():
-        return render_template('lingxi_kouling.html')
+        return render_ui_page(
+            'lingxi-kouling',
+            'lingxi_kouling.html',
+            title='灵犀口令红包 · 本地工具台',
+            workspace='lingxi-kouling',
+            feature='lingxi-kouling',
+        )
 
     @blueprint.get('/api/lingxi-kouling/status')
     def status():

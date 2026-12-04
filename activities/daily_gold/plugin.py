@@ -1,5 +1,7 @@
 """Discoverable, removable daily-gold activity routes."""
-from flask import Blueprint, jsonify, render_template, request
+from flask import Blueprint, jsonify, request
+
+from workspace.ui_assets import render_ui_page
 
 from .client import DailyGoldClient, DailyGoldError
 from .scheduler import DailyGoldScheduler, SCOPE
@@ -46,7 +48,13 @@ def register(app, credentials, accounts, storage):
 
     @blueprint.get('/daily-gold')
     def page():
-        return render_template('daily_gold.html')
+        return render_ui_page(
+            'daily-gold',
+            'daily_gold.html',
+            title='天天转金喜 · 本地工具台',
+            workspace='daily-gold',
+            feature='daily-gold',
+        )
 
     @blueprint.get('/api/daily-gold/status')
     def status():

@@ -231,7 +231,7 @@ class UiAssetsIntegrationTests(unittest.TestCase):
             with self.client.get('/static/account-window.js') as legacy_js:
                 self.assertEqual(legacy_js.status_code, 200)
                 self.assertNotIn('account-bridge-', legacy_js.get_data(as_text=True))
-            legacy_activity = self.client.get('/daily-gold')
+            legacy_activity = self.client.get('/seven-day')
             self.assertEqual(legacy_activity.status_code, 200)
             self.assertNotIn('name="workspace-csp-nonce"', legacy_activity.get_data(as_text=True))
             self.assertIn("style-src 'self';", legacy_activity.headers['Content-Security-Policy'])

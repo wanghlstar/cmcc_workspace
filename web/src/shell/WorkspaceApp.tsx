@@ -205,6 +205,38 @@ const SPA_ROUTES: readonly SpaRouteSpec[] = [
     loader: () => import('../pages/cmlive/CmlivePage').then((m) => ({ default: m.CmlivePage })),
   },
   {
+    routeKey: 'lingxi-kouling',
+    paths: ['/lingxi-kouling'],
+    workspace: 'lingxi-kouling',
+    feature: 'lingxi-kouling',
+    title: '灵犀口令红包',
+    documentTitle: '灵犀口令红包 · 本地工具台',
+    loader: () =>
+      import('../pages/kouling/KoulingPage').then((m) => ({ default: m.KoulingPage })),
+  },
+  {
+    routeKey: 'cloud-tasks',
+    paths: ['/cloud-tasks'],
+    workspace: 'cloud-tasks',
+    feature: 'cloud-tasks',
+    title: '移动云盘任务',
+    documentTitle: '移动云盘任务 · 本地工具台',
+    loader: () =>
+      import('../pages/cloud-tasks/CloudTasksPage').then((m) => ({
+        default: m.CloudTasksPage,
+      })),
+  },
+  {
+    routeKey: 'daily-gold',
+    paths: ['/daily-gold'],
+    workspace: 'daily-gold',
+    feature: 'daily-gold',
+    title: '天天转金喜',
+    documentTitle: '天天转金喜 · 本地工具台',
+    loader: () =>
+      import('../pages/daily-gold/DailyGoldPage').then((m) => ({ default: m.DailyGoldPage })),
+  },
+  {
     routeKey: 'recharge',
     paths: ['/recharge/', '/recharge'],
     workspace: 'recharge',

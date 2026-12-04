@@ -1,7 +1,9 @@
 """China Mobile Cloud Drive tasks activity plugin (zero-browser V8 Shumei + pure Python)."""
 from __future__ import annotations
 
-from flask import Blueprint, jsonify, render_template, request
+from flask import Blueprint, jsonify, request
+
+from workspace.ui_assets import render_ui_page
 
 from features.checkin.client import CheckinError
 
@@ -116,7 +118,13 @@ def register(app, credentials, accounts, storage):
 
     @blueprint.get('/cloud-tasks')
     def page():
-        return render_template('cloud_tasks.html')
+        return render_ui_page(
+            'cloud-tasks',
+            'cloud_tasks.html',
+            title='移动云盘任务 · 本地工具台',
+            workspace='cloud-tasks',
+            feature='cloud-tasks',
+        )
 
     @blueprint.get('/api/cloud-tasks/status')
     def status():

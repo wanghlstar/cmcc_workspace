@@ -35,6 +35,9 @@ ROUTES: dict[str, str] = {
     'seed': 'src/entries/seed.tsx',
     'diy-activity': 'src/entries/diy.tsx',
     'cmlive': 'src/entries/cmlive.tsx',
+    'lingxi-kouling': 'src/entries/kouling.tsx',
+    'cloud-tasks': 'src/entries/cloud-tasks.tsx',
+    'daily-gold': 'src/entries/daily-gold.tsx',
     'access': 'src/entries/access.tsx',
     'feature-disabled': 'src/entries/feature-disabled.tsx',
 }
@@ -59,6 +62,9 @@ DEFAULT_ENABLED_ROUTES = frozenset((
     'seed',
     'diy-activity',
     'cmlive',
+    'lingxi-kouling',
+    'cloud-tasks',
+    'daily-gold',
     'access',
     'feature-disabled',
 ))
@@ -82,6 +88,9 @@ SPA_ROUTE_KEYS = (
     'seed',
     'diy-activity',
     'cmlive',
+    'lingxi-kouling',
+    'cloud-tasks',
+    'daily-gold',
 )
 
 

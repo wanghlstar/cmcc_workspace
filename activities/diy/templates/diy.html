@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>通用活动任务 · 本地工具台</title><link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/static/portal.css"><link rel="stylesheet" href="/static/workspace.css">
+  <link rel="stylesheet" href="/activities/diy/static/diy.css">
+  <script src="/static/account-window.js" defer></script><script src="/static/workspace.js" defer></script>
+  <script src="/activities/diy/static/diy.js" defer></script>
+  <link rel="stylesheet" href="/static/mobile.css?v=mobile-1">
+  <script src="/static/mobile.js?v=mobile-1" defer></script>
+  {% include 'theme_head.html' %}
+</head>
+<body class="workspace-app" data-workspace="diy">
+<main class="portal-shell diy-shell">
+  <section class="diy-heading">
+    <div>
+      <div class="diy-period"><span class="diy-limited">配置驱动</span><span id="diy-period">diyTask + diyLottery</span></div>
+      <h1>通用活动任务</h1>
+      <p>按配置的活动页完成每日代币任务并抽奖；活动入口与 componentId 可自行维护。</p>
+    </div>
+    <div class="diy-heading-actions">
+      <button id="diy-refresh" class="portal-quiet" type="button">刷新</button>
+      <button id="diy-configure" class="portal-secondary" type="button">自动设置</button>
+    </div>
+  </section>
+  <p id="diy-warning" class="diy-notice" role="status" hidden></p>
+  <p id="diy-feedback" class="diy-feedback" role="status" hidden></p>
+  <div class="workspace-account-layout">
+    {% with account_table="diy-accounts" %}{% include "workspace_account_index.html" %}{% endwith %}
+    <div class="workspace-account-content">
+      <section class="diy-panel" aria-label="AI豆苗账号状态">
+        <div class="diy-toolbar">
+          <div><h2>共享账号 <span id="diy-total">—</span></h2><p id="diy-auto-summary">正在读取各账号状态…</p></div>
+        </div>
+        <div class="diy-table-wrap">
+          <table class="diy-table" aria-label="AI豆苗账号状态">
+            <colgroup><col class="diy-col-activity"><col class="diy-col-account"><col class="diy-col-state"><col class="diy-col-message"><col class="diy-col-actions"></colgroup>
+            <thead><tr><th scope="col">活动</th><th scope="col">账号</th><th scope="col">活动</th><th scope="col">今日</th><th scope="col">最近结果</th><th scope="col">操作</th></tr></thead>
+            <tbody id="diy-accounts"><tr><td colspan="6" class="diy-empty">正在读取各账号状态…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="diy-panel-footer"><span id="diy-sync">北京时间</span><span>已上报的任务不会重复提交</span></div>
+      </section>
+      <details class="diy-rules"><summary>活动规则</summary><p id="diy-rules-text"></p></details>
+    </div>
+  </div>
+</main>
+<dialog id="diy-settings" aria-labelledby="diy-settings-title"><form id="diy-settings-form">
+  <div class="diy-dialog-heading"><div><h2 id="diy-settings-title">自动任务设置</h2><p>应用于所有有效账号，无需逐个选择。</p></div><button id="diy-settings-close" class="portal-quiet" type="button" aria-label="关闭">×</button></div>
+  <label class="diy-toggle"><span><strong>每日自动执行</strong><small>晚启动或账号恢复登录后，补做当天尚未完成的任务。</small></span><input id="diy-enabled" type="checkbox" role="switch" checked></label>
+  <div class="diy-field"><label for="diy-start-time">每日开始时间 <small>北京时间</small></label><input id="diy-start-time" type="time" value="09:40" required></div>
+  <div class="diy-field"><label for="diy-activities">活动配置 <small>JSON 数组</small></label><textarea id="diy-activities" rows="8" spellcheck="false"></textarea></div>
+  <p class="diy-note">已完成的代币任务不会重复提交；抽奖只在余额够且处于开放窗口时消耗。</p>
+  <p id="diy-settings-error" class="diy-feedback" role="alert" hidden></p>
+  <div class="diy-dialog-actions"><button id="diy-settings-cancel" class="portal-quiet" type="button">取消</button><button id="diy-settings-save" class="portal-primary" type="submit">保存设置</button></div>
+</form></dialog>
+</body>
+</html>

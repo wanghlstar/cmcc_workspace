@@ -1,0 +1,9 @@
+{
+  "format_version": 1,
+  "version": "1.0.0",
+  "id": "diy-activity",
+  "title": "通用活动任务",
+  "home": "/diy-activity",
+  "module": "activities.diy.plugin",
+  "temporary": false
+}

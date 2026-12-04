@@ -38,6 +38,7 @@ EXPECTED_URL_RULES = (
     ('/activities/assess/static/<path:filename>', 'assess.static', ('GET',)),
     ('/activities/cloud-tasks/static/<path:filename>', 'cloud_tasks.static', ('GET',)),
     ('/activities/daily-gold/static/<path:filename>', 'daily_gold.static', ('GET',)),
+    ('/activities/diy/static/<path:filename>', 'diy.static', ('GET',)),
     ('/activities/lingxi-kouling/static/<path:filename>', 'lingxi_kouling.static', ('GET',)),
     ('/activities/seed/static/<path:filename>', 'seed.static', ('GET',)),
     ('/activities/seven-day/static/<path:filename>', 'seven_day.static', ('GET',)),
@@ -95,6 +96,9 @@ EXPECTED_URL_RULES = (
     ('/api/daily-gold/run', 'daily_gold.run', ('POST',)),
     ('/api/daily-gold/settings', 'daily_gold.settings', ('POST',)),
     ('/api/daily-gold/status', 'daily_gold.status', ('GET',)),
+    ('/api/diy/run', 'diy.run', ('POST',)),
+    ('/api/diy/settings', 'diy.settings', ('POST',)),
+    ('/api/diy/status', 'diy.status', ('GET',)),
     ('/api/features', 'features', ('GET',)),
     ('/api/features/<feature_id>', 'switch', ('POST',)),
     ('/api/features/order', 'save_order', ('POST',)),
@@ -204,6 +208,7 @@ EXPECTED_URL_RULES = (
     ('/coupon-verification/<path:resource>', 'coupon_verification_proxy', ('GET', 'POST')),
     ('/coupons', 'coupons_page', ('GET',)),
     ('/daily-gold', 'daily_gold.page', ('GET',)),
+    ('/diy-activity', 'diy.page', ('GET',)),
     ('/favicon.ico', 'favicon', ('GET',)),
     ('/information', 'bills_page', ('GET',)),
     ('/lingxi', 'lingxi_page', ('GET',)),
@@ -343,7 +348,7 @@ class RM27BackendModularizationTests(unittest.TestCase):
                 for rule in app.url_map.iter_rules()
             )
         )
-        self.assertEqual(len(actual_rules), 190)
+        self.assertEqual(len(actual_rules), 195)
         self.assertEqual(actual_rules, EXPECTED_URL_RULES)
 
         actual_extensions = tuple(sorted(app.extensions.keys()))

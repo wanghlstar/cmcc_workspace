@@ -1,3 +1,4 @@
+import json
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -256,6 +257,38 @@ class DeviceLoginRouteTests(unittest.TestCase):
         text = response.get_data(as_text=True)
         for secret in (PROFILE['xk'], 'private-cookie', PHONE):
             self.assertNotIn(secret, text)
+
+    def test_har_auto_login_request_is_parsed_without_sms(self):
+        body = dict(PROFILE['template'])
+        body.update({'url': PROFILE['url'], 'xk': PROFILE['xk']})
+        har = {'log': {'entries': [{
+            'startedDateTime': '2026-12-08T09:49:00.000Z',
+            'request': {
+                'method': 'POST',
+                'url': PROFILE['url'],
+                'postData': {'mimeType': 'application/json', 'text': json.dumps(body)},
+            },
+        }]}}
+        def success(path, payload):
+            self.assertEqual(path, AUTO_LOGIN_PATH)
+            self.assertEqual(payload['imei'], 'oaid:unit')
+            return 200, {'retCode': '000000', 'rspBody': {'cookie': 'JSESSIONID=har-cookie'}}, {}
+        with patch.object(AppLoginSession, 'call', side_effect=success) as send:
+            response = self.http.post('/api/logins/auto',
+                                      json={'phone': PHONE, 'device': json.dumps(har)})
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        paths = [item.args[0] for item in send.call_args_list]
+        self.assertEqual(paths[0], AUTO_LOGIN_PATH)
+        self.assertNotIn(INIT_PATH, paths)
+        self.assertNotIn(SEND_SMS_PATH, paths)
+
+    def test_har_without_auto_login_request_is_rejected(self):
+        with patch.object(AppLoginSession, 'call') as send:
+            response = self.http.post('/api/logins/auto',
+                                      json={'phone': PHONE, 'device': json.dumps({'log': {'entries': []}})})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('autoLogin', response.json['error'])
+        send.assert_not_called()
 
     def test_device_profile_without_xk_is_rejected_before_any_network_call(self):
         with patch.object(AppLoginSession, 'call') as send:

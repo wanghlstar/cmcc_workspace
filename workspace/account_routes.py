@@ -10,6 +10,7 @@ from flask import jsonify, request, send_from_directory, session
 
 from features.lingxi.client import LingxiError
 from recharge.cmcc import ActivityError
+from workspace.accounts.har import parse_har_device
 from workspace.accounts.login import (DEVICE_ENVELOPE_KEYS, AppCredentialError, AppLoginError,
                                      SMS_VALID_SECONDS)
 from workspace.account_automation import FEATURES
@@ -270,28 +271,35 @@ def register_account_routes(app, coordinator: WorkspaceSessionCoordinator) -> No
             raise LoginStorageError(unified.load_error)
         value = request.get_json(silent=True) or {}
         phone, name = value.get('phone'), value.get('name', '')
-        raw = value.get('device')
-        if isinstance(raw, str) and len(raw) <= 65536:
+        raw = value.get('device') or value.get('har')
+        if isinstance(raw, str) and len(raw) <= 8 * 1024 * 1024:
             try:
                 raw = json.loads(raw)
             except ValueError:
                 raw = None
+        if isinstance(raw, dict) and isinstance(raw.get('log'), dict):
+            try:
+                raw = parse_har_device(raw)
+            except ValueError as exc:
+                return jsonify(error=str(exc)), 400
         template = raw.get('template') if isinstance(raw, dict) else None
         template = template if isinstance(template, dict) else (raw or {})
         if not isinstance(phone, str) or not re.fullmatch(r'1[3-9][0-9]{9}', phone):
             return jsonify(error='请输入正确的 11 位手机号。'), 400
         if not isinstance(name, str) or len(name.strip()) > 40:
             return jsonify(error='账号备注最多 40 个字。'), 400
-        if isinstance(raw, dict) and isinstance(raw.get('phone'), str) and raw['phone'] != phone:
+        if isinstance(raw, dict) and isinstance(raw.get('phone'), str) and raw['phone'] and raw['phone'] != phone:
             return jsonify(error='设备档案属于另一个手机号，请确认粘贴的是本账号的档案。'), 400
         xk = (raw.get('xk') or template.get('xk')) if isinstance(raw, dict) else None
         if not isinstance(xk, str) or not xk.strip():
-            return jsonify(error='请粘贴手机设备档案：cmcc_session_<手机号>.json 全文，或抓包工具里那条 autoLogin 请求（需要 xk）。'), 400
+            return jsonify(error='请上传或粘贴手机设备档案：cmcc_session_<手机号>.json 全文，或含 xk 的 autoLogin HAR/请求。'), 400
         device = {key:str(template[key]) for key in DEVICE_ENVELOPE_KEYS if template.get(key) not in (None, '')}
         device['xk'] = xk.strip()
         device['source'] = 'import'
-        if isinstance(raw.get('url'), str) and raw['url'].rstrip('/').endswith('/autoLogin'):
-            device['autoLoginPath'] = urlsplit(raw['url']).path
+        if isinstance(raw.get('url'), str):
+            auto_path = urlsplit(raw['url']).path
+            if auto_path.rstrip('/').endswith('/autoLogin'):
+                device['autoLoginPath'] = auto_path
         current = coordinator.account()
         held_lock = coordinator.login_operation_lock(current, True)
         if not held_lock.acquire(blocking=False):

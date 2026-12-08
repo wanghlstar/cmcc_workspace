@@ -347,7 +347,7 @@ export function useAccountLoginFlow({
       return;
     }
     if (!deviceProfile.trim()) {
-      setFeedback({ type: 'error', text: '请粘贴手机设备档案（cmcc_session_<手机号>.json 全文，需含 xk）。' });
+      setFeedback({ type: 'error', text: '请上传或粘贴手机设备档案（cmcc_session_<手机号>.json 全文，或含 xk 的 autoLogin HAR）。' });
       return;
     }
     await runAction(async () => {

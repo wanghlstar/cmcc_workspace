@@ -4,17 +4,19 @@ import {
   KeyOutlined,
   LoginOutlined,
   MobileOutlined,
+  UploadOutlined,
   SafetyCertificateOutlined,
   SafetyOutlined,
   TagOutlined,
   UserAddOutlined,
 } from '@ant-design/icons';
 import { Alert, Button, Card, Flex, Input, Tabs, Typography, theme as antdTheme } from 'antd';
-import { useState } from 'react';
-import type { RefObject } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { ChangeEvent, RefObject } from 'react';
 import type { AccountPublic } from '../../api/types';
 import { LoginCaptchaFrame } from '../LoginCaptchaFrame';
 import { AccountStatusTag } from '../StatusBadge';
+import { extractDeviceProfile } from './har';
 import { getPhoneTail } from './types';
 import type { FeedbackNotice, SmsAttempt } from './types';
 
@@ -85,6 +87,32 @@ export function AccountLoginForm({
 }: AccountLoginFormProps) {
   const { token } = antdTheme.useToken();
   const [loginMode, setLoginMode] = useState<'sms' | 'device'>('sms');
+  const [deviceFileName, setDeviceFileName] = useState('');
+  const [deviceFileError, setDeviceFileError] = useState('');
+  const deviceFileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!deviceProfile.trim()) {
+      setDeviceFileName('');
+      setDeviceFileError('');
+    }
+  }, [deviceProfile]);
+
+  const handleDeviceFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setDeviceFileError('');
+    try {
+      const text = await file.text();
+      const parsed = extractDeviceProfile(text);
+      onDeviceProfileChange(parsed.device);
+      setDeviceFileName(file.name);
+    } catch (error) {
+      setDeviceFileName('');
+      setDeviceFileError(error instanceof Error ? error.message : '读取 HAR 失败。');
+    }
+  };
 
   const renderAccountFields = () => (
     <>
@@ -217,16 +245,41 @@ export function AccountLoginForm({
     <Flex vertical gap={10}>
       <div>
         <Text strong style={{ display: 'block', fontSize: 13, marginBottom: 6 }}>
-          手机设备档案 JSON
+          手机设备档案 / HAR
         </Text>
+        <input
+          ref={deviceFileRef}
+          type="file"
+          accept=".har,.json,application/json"
+          hidden
+          disabled={working}
+          onChange={handleDeviceFile}
+        />
+        <Button
+          block
+          icon={<UploadOutlined />}
+          disabled={working}
+          onClick={() => deviceFileRef.current?.click()}
+        >
+          上传 HAR / 设备档案
+        </Button>
         <Input.TextArea
+          style={{ marginTop: 8 }}
           rows={5}
           spellCheck={false}
           disabled={working}
-          placeholder='粘贴 cmcc_session_<手机号>.json 全文：{"phone":"138…","xk":"…","template":{…}}'
+          placeholder='粘贴 cmcc_session_<手机号>.json 全文，或上传 autoLogin HAR：{"phone":"138…","xk":"…","template":{…}}'
           value={deviceProfile}
           onChange={(event) => onDeviceProfileChange(event.target.value)}
         />
+        {deviceFileName && (
+          <Text type="secondary" style={{ display: 'block', fontSize: 11.5, marginTop: 6 }}>
+            已读取：{deviceFileName}
+          </Text>
+        )}
+        {deviceFileError && (
+          <Alert type="error" showIcon title={deviceFileError} style={{ marginTop: 8 }} />
+        )}
       </div>
       <Button block icon={<LoginOutlined />} disabled={working} onClick={onDeviceLogin}>
         无短信登录

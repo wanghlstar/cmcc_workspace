@@ -34,6 +34,7 @@ from features.coupons.cashier_h5 import CouponCashierH5
 from workspace.accounts.login import AppLoginSession
 from workspace.accounts.storage import LoginStorageError
 from features.coupons.reminders import CouponReminders
+from features.coupons.sms_webhook import extract_verification_code
 from features.coupons.recharge_device import RechargeDevices
 from ._common import (
     MAX_PREVIOUS_ATTEMPTS,
@@ -173,6 +174,65 @@ class CouponUseManager(CouponOrdersMixin, CouponRedemptionMixin):
                 for key in stale_keys:
                     updated.pop(key, None)
                 self._save(updated)
+
+    @staticmethod
+    def _phone_matches(number, value):
+        raw = str(value or '').strip()
+        digits = re.sub(r'\D', '', raw)
+        if not digits:
+            return True
+        if len(digits) >= 11:
+            return digits == number
+        if len(digits) == 7 and '****' in raw:
+            return digits[:3] == number[:3] and digits[-4:] == number[-4:]
+        return number.endswith(digits[-4:]) if len(digits) >= 4 else False
+
+    def receive_sms(self, content, *, sender='', operation_id=None, phone=None, login_id=None):
+        """Match one forwarded SMS to one live coupon operation, never persisting the code."""
+        code = extract_verification_code(content)
+        if not code:
+            raise CouponUseError('未从短信内容中识别到唯一的 6 位验证码。', 'SMS_CODE_MISSING', 400)
+        if operation_id is not None and not isinstance(operation_id, str):
+            raise CouponUseError('操作 ID 格式不正确。', 'INVALID_OPERATION', 400)
+        if phone is not None and not isinstance(phone, str):
+            raise CouponUseError('手机号格式不正确。', 'INVALID_OPERATION', 400)
+        self._prune()
+        now = time.monotonic()
+        with self.lock:
+            candidates = [
+                operation for operation in self.operations.values()
+                if operation.context is not None and operation.result is None
+                and now < operation.expires and getattr(operation, 'requires_sms', False)
+                and (operation.sms_sent or operation.serial)
+                and (operation_id is None or operation.id == operation_id)
+                and (login_id is None or operation.login_id == login_id)
+                and self._phone_matches(operation.user['number'], phone)
+            ]
+        if not candidates:
+            raise CouponUseError('没有等待短信验证的卡券操作，验证码未使用。', 'SMS_OPERATION_MISSING', 404)
+        if len(candidates) > 1:
+            raise CouponUseError('有多个待验证卡券，请让转发程序附带手机号或操作 ID。',
+                                 'SMS_OPERATION_AMBIGUOUS', 409)
+        operation = candidates[0]
+        with operation.lock:
+            if (operation.context is None or operation.result is not None
+                    or now >= operation.expires or not getattr(operation, 'requires_sms', False)
+                    or not (operation.sms_sent or operation.serial)):
+                raise CouponUseError('卡券操作已结束，验证码未使用。', 'SMS_OPERATION_MISSING', 409)
+            operation.sms_code = code
+            operation.sms_received_at = time.time()
+            operation.sms_sender = re.sub(r'[^0-9A-Za-z+*_-]', '', str(sender or ''))[:32]
+            operation.expires = max(operation.expires, time.monotonic() + 600)
+        return {'accepted': True, 'message': '验证码已接收，等待工作台自动提交。'}
+
+    def sms_status(self, operation_id):
+        with self._operation(operation_id) as operation:
+            return {
+                'received': bool(operation.sms_code),
+                'sms_code': operation.sms_code or '',
+                'received_at': operation.sms_received_at,
+                'sender': operation.sms_sender,
+            }
 
     def _close(self, operation, *, error=None):
         if (error is not None and error.code in WALLET_LOGIN_ERRORS and self.credential_cache is not None

@@ -1,0 +1,135 @@
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from threading import Lock
+from types import SimpleNamespace
+
+from features.coupons.sms_webhook import CouponSmsWebhook, extract_verification_code
+from workspace.accounts.storage import DatabaseLoginStorage
+from features.coupons.use import CouponUseError, CouponUseManager
+
+
+def live_operation(operation_id='op-1', phone='13800000000', *, requires_sms=True, sms_sent=True,
+                   result=None, serial=''):
+    return SimpleNamespace(
+        id=operation_id, login_id='acc-1', coupon_id='coupon-1', key='key-1', context=object(),
+        result=result, expires=time.monotonic() + 600, lock=Lock(), user={'number': phone},
+        requires_sms=requires_sms, sms_sent=sms_sent, serial=serial,
+        sms_code='', sms_received_at=0, sms_sender='',
+    )
+
+
+class CouponSmsWebhookTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        path = Path(self.temp.name) / 'state.sqlite3'
+        self.storage = DatabaseLoginStorage(
+            path, protect=lambda value: b'enc:' + value,
+            unprotect=lambda value: value.removeprefix(b'enc:'),
+        )
+        self.manager = CouponUseManager(lambda _login_id: {'phone': '13800000000'}, self.storage)
+
+    def test_extracts_only_one_six_digit_code(self):
+        self.assertEqual(extract_verification_code('【中国移动】验证码：123456，5分钟内有效'), '123456')
+        self.assertEqual(extract_verification_code('动态码 654321，尾号 1234'), '654321')
+        self.assertEqual(extract_verification_code('验证码 123456 / 654321'), '')
+        self.assertEqual(extract_verification_code('订单 12345678 已完成'), '')
+
+    def test_matches_single_waiting_operation_and_keeps_code_in_memory(self):
+        operation = live_operation()
+        self.manager.operations[operation.id] = operation
+        result = self.manager.receive_sms('验证码 123456', sender='10086')
+        self.assertTrue(result['accepted'])
+        self.assertEqual(operation.sms_code, '123456')
+        self.assertEqual(self.manager.sms_status(operation.id)['sms_code'], '123456')
+        self.assertNotIn('123456', str(self.manager.data))
+
+    def test_phone_disambiguates_two_waiting_operations_and_rejects_unknown_operation(self):
+        first = live_operation('op-1', '13800000001')
+        second = live_operation('op-2', '13800000002')
+        self.manager.operations[first.id] = first
+        self.manager.operations[second.id] = second
+        with self.assertRaises(CouponUseError) as error:
+            self.manager.receive_sms('验证码 123456')
+        self.assertEqual(error.exception.code, 'SMS_OPERATION_AMBIGUOUS')
+        self.manager.receive_sms('验证码 123456', phone='138****0002')
+        self.assertEqual(second.sms_code, '123456')
+        self.assertEqual(first.sms_code, '')
+        with self.assertRaises(CouponUseError) as missing:
+            self.manager.receive_sms('验证码 123456', operation_id='missing')
+        self.assertEqual(missing.exception.code, 'SMS_OPERATION_MISSING')
+
+    def test_requires_a_requested_sms_and_rejects_duplicate_codes_in_text(self):
+        operation = live_operation(sms_sent=False)
+        self.manager.operations[operation.id] = operation
+        with self.assertRaises(CouponUseError) as error:
+            self.manager.receive_sms('验证码 123456')
+        self.assertEqual(error.exception.code, 'SMS_OPERATION_MISSING')
+        operation.sms_sent = True
+        with self.assertRaises(CouponUseError) as code_error:
+            self.manager.receive_sms('验证码 123456，参考码 654321')
+        self.assertEqual(code_error.exception.code, 'SMS_CODE_MISSING')
+
+
+class CouponSmsWebhookRouteTests(unittest.TestCase):
+    def setUp(self):
+        from app import create_app
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.app = create_app(database_path=Path(self.temp.name) / 'accounts.sqlite3')
+        self.addCleanup(self.app.extensions['platform_manager'].shutdown)
+        self.client = self.app.test_client()
+        self.hook = self.app.extensions['coupon_sms_webhook']
+
+    def test_public_hook_requires_bearer_token_and_accepts_text_payload(self):
+        denied = self.client.post('/api/coupons/sms-hook', json={'text': '验证码 123456'})
+        self.assertEqual(denied.status_code, 401)
+        missing = self.client.post(
+            '/api/coupons/sms-hook',
+            json={'text': '验证码 123456'},
+            headers={'Authorization': 'Bearer ' + self.hook.token},
+        )
+        self.assertEqual(missing.status_code, 404)
+
+        operation = live_operation()
+        self.app.extensions['coupon_uses'].operations[operation.id] = operation
+        accepted = self.client.post(
+            '/api/coupons/sms-hook',
+            json={'text': '【中国移动】验证码 123456', 'sender': '10086'},
+            headers={'Authorization': 'Bearer ' + self.hook.token},
+        )
+        self.assertEqual(accepted.status_code, 202)
+        self.assertTrue(accepted.get_json()['accepted'])
+        self.assertEqual(operation.sms_code, '123456')
+
+
+    def test_remark_or_phone_in_title_matches_the_coupon_account(self):
+        record = self.app.extensions['unified_logins'].remember(
+            '13800000099', 'JSESSIONID=fixture', {}, '', name='工作台备注',
+        )
+        operation = live_operation(phone='13800000099')
+        operation.login_id = record.id
+        self.app.extensions['coupon_uses'].operations[operation.id] = operation
+        accepted = self.client.post(
+            '/api/coupons/sms-hook',
+            json={'text': '验证码 123456', 'title': '工作台备注'},
+            headers={'Authorization': 'Bearer ' + self.hook.token},
+        )
+        self.assertEqual(accepted.status_code, 202)
+        self.assertEqual(operation.sms_code, '123456')
+
+        second = live_operation('op-2', '13900000099')
+        self.app.extensions['coupon_uses'].operations[second.id] = second
+        accepted = self.client.post(
+            '/api/coupons/sms-hook',
+            json={'text': '验证码 654321', 'title': '13900000099'},
+            headers={'Authorization': 'Bearer ' + self.hook.token},
+        )
+        self.assertEqual(accepted.status_code, 202)
+        self.assertEqual(second.sms_code, '654321')
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -90,11 +90,14 @@ EXPECTED_URL_RULES = (
     ('/api/coupons/accounts', 'coupon_accounts', ('GET',)),
     ('/api/coupons/notices', 'notices_status', ('GET',)),
     ('/api/coupons/pending', 'coupon_pending', ('GET',)),
+    ('/api/coupons/sms-hook', 'coupon_sms_hook', ('POST',)),
+    ('/api/coupons/sms-webhook', 'coupon_sms_webhook_config', ('GET',)),
     ('/api/coupons/use/confirm', 'coupon_use_confirm', ('POST',)),
     ('/api/coupons/use/order', 'coupon_order_action', ('POST',)),
     ('/api/coupons/use/payment', 'coupon_payment', ('POST',)),
     ('/api/coupons/use/prepare', 'coupon_use_prepare', ('POST',)),
     ('/api/coupons/use/sms', 'coupon_use_sms', ('POST',)),
+    ('/api/coupons/use/sms-status', 'coupon_use_sms_status', ('GET',)),
     ('/api/csrf', 'workspace_csrf', ('GET',)),
     ('/api/daily-gold/meta', 'daily_gold.metadata', ('GET',)),
     ('/api/daily-gold/refresh', 'daily_gold.refresh', ('POST',)),
@@ -244,6 +247,7 @@ EXPECTED_EXTENSIONS = (
     'checkin_teams',
     'coupon_captcha_app_ids',
     'coupon_notices',
+    'coupon_sms_webhook',
     'coupon_uses',
     'credential_cache',
     'database',
@@ -354,7 +358,7 @@ class RM27BackendModularizationTests(unittest.TestCase):
                 for rule in app.url_map.iter_rules()
             )
         )
-        self.assertEqual(len(actual_rules), 200)
+        self.assertEqual(len(actual_rules), 215)
         self.assertEqual(actual_rules, EXPECTED_URL_RULES)
 
         actual_extensions = tuple(sorted(app.extensions.keys()))

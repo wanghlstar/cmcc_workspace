@@ -80,6 +80,21 @@ export interface CouponPrepareResponse {
   account?: AccountPublic;
 }
 
+export interface CouponSmsWebhookConfig {
+  url: string;
+  token: string;
+  header: string;
+  sample: Record<string, string>;
+  note: string;
+}
+
+export interface CouponSmsStatus {
+  received: boolean;
+  sms_code?: string;
+  received_at?: number;
+  sender?: string;
+}
+
 export interface CouponConfirmResponse {
   state?: 'accepted' | 'risk_required' | 'verification_required' | 'payment_required' | 'unknown' | string;
   sdk_server?: string;
@@ -193,4 +208,13 @@ export function postCouponOrderAction(payload: {
   action: 'status' | 'locked' | 'cancel';
 }): Promise<CouponOrderActionResponse> {
   return apiRequest<CouponOrderActionResponse>('/api/coupons/use/order', { body: payload });
+}
+
+export function fetchCouponSmsWebhook(): Promise<CouponSmsWebhookConfig> {
+  return apiRequest<CouponSmsWebhookConfig>('/api/coupons/sms-webhook');
+}
+
+export function fetchCouponUseSmsStatus(operationId: string): Promise<CouponSmsStatus> {
+  const qs = new URLSearchParams({ operation_id: operationId });
+  return apiRequest<CouponSmsStatus>(`/api/coupons/use/sms-status?${qs}`);
 }

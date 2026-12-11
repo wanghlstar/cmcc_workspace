@@ -11,6 +11,7 @@ from workspace.ui_assets import apply_ui_response_headers
 
 CSRF_EXEMPT_DESKTOP_PATHS = frozenset(('/_desktop/open', '/_desktop/quit'))
 CSRF_EXEMPT_PREFIXES = ('/coupon-verification/', '/login-verification/')
+CSRF_EXEMPT_PATHS = frozenset(('/api/coupons/sms-hook',))
 
 
 def workspace_csrf_token() -> str:
@@ -40,11 +41,12 @@ def register_security_middleware(app) -> None:
     def local_network_access():
         origin = request.headers.get('Origin')
         expected_origin = request.host_url.rstrip('/')
-        if origin and origin.rstrip('/') != expected_origin:
+        if origin and origin.rstrip('/') != expected_origin and request.path not in CSRF_EXEMPT_PATHS:
             return jsonify(error='请求来源不正确。'), 403
         if request.method not in ('GET', 'HEAD', 'OPTIONS'):
             csrf_exempt = (
                 (request.method == 'POST' and request.path in CSRF_EXEMPT_DESKTOP_PATHS)
+                or request.path in CSRF_EXEMPT_PATHS
                 or request.path.startswith(CSRF_EXEMPT_PREFIXES)
             )
             if not csrf_exempt:
@@ -62,8 +64,8 @@ def register_security_middleware(app) -> None:
                 if not origin or origin.rstrip('/') != expected_origin:
                     return jsonify(error='请求来源不正确。'), 403
                 return None  # The local package endpoint accepts a bounded ZIP body.
-            if request.path.startswith(CSRF_EXEMPT_PREFIXES):
-                return None  # The fixed verification gateway validates its SDK form bodies.
+            if request.path in CSRF_EXEMPT_PATHS or request.path.startswith(CSRF_EXEMPT_PREFIXES):
+                return None  # These endpoints validate their own token or SDK form bodies.
             if not request.is_json:
                 return jsonify(error='请使用 JSON 请求。'), 415
             if not isinstance(request.get_json(silent=True), dict):

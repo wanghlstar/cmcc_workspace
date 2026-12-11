@@ -146,6 +146,7 @@ class AccessSecurity:
 
 class AccessGate:
     PUBLIC = frozenset(('/access', '/api/csrf', '/api/access/status', '/api/access/login',
+                        '/api/coupons/sms-hook',
                         '/api/access/logout', '/static/access.js', '/static/access.css',
                         '/static/mobile.js', '/static/mobile.css',
                         '/static/theme.js', '/static/theme.css', '/favicon.ico'))

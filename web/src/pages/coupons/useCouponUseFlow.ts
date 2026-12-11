@@ -24,6 +24,8 @@ export function useCouponUseFlow(params: UseCouponUseFlowParams) {
 
   const generationRef = useRef(0);
   const riskAbortRef = useRef<AbortController | null>(null);
+  const smsConfirmRef = useRef<(captchaToken?: string, smsCode?: string) => Promise<void>>(async () => {});
+  const autoSmsAttemptRef = useRef('');
   const reloginResumeRef = useRef(flow.reloginResume);
   reloginResumeRef.current = flow.reloginResume;
   const paymentOrderRef = useRef(flow.paymentOrderId);
@@ -244,10 +246,11 @@ export function useCouponUseFlow(params: UseCouponUseFlowParams) {
     });
   };
 
-  const handleConfirmSubmit = async (captchaToken = '') => {
+  const handleConfirmSubmit = async (captchaToken = '', smsCodeOverride?: string) => {
     const { operation, busy, submitted, reloginResume, smsCode, chargeAmount } = flow;
     if (!operation?.operation_id || busy || submitted || reloginResume) return;
-    if (operation.requires_sms && !/^\d{6}$/.test(smsCode.trim())) {
+    const submittedCode = (smsCodeOverride ?? smsCode).trim();
+    if (operation.requires_sms && !/^\d{6}$/.test(submittedCode)) {
       patchFlow({ errorMessage: '请输入 6 位数字短信验证码。' });
       return;
     }
@@ -256,7 +259,7 @@ export function useCouponUseFlow(params: UseCouponUseFlowParams) {
     try {
       const payload: Parameters<typeof couponsApi.confirmCouponUse>[0] = {
         operation_id: operation.operation_id,
-        sms_code: smsCode.trim(),
+        sms_code: submittedCode,
         charge_amount: chargeAmount,
         captcha_token: captchaToken,
       };
@@ -305,6 +308,42 @@ export function useCouponUseFlow(params: UseCouponUseFlowParams) {
       if (gen === generationRef.current) patchFlow({ busy: false, confirming: false });
     }
   };
+
+  smsConfirmRef.current = handleConfirmSubmit;
+
+  useEffect(() => {
+    const operationId = flow.operation?.operation_id;
+    if (!operationId || !flow.operation?.requires_sms || !flow.smsSent
+        || flow.busy || flow.submitted || flow.confirming || flow.reloginResume) return;
+    let stopped = false;
+    let timer = 0;
+    let checks = 0;
+    const poll = async () => {
+      if (stopped) return;
+      try {
+        const status = await couponsApi.fetchCouponUseSmsStatus(operationId);
+        if (stopped) return;
+        const code = status.sms_code || '';
+        const key = operationId + ':' + code;
+        if (status.received && /^\d{6}$/.test(code) && autoSmsAttemptRef.current !== key) {
+          autoSmsAttemptRef.current = key;
+          patchFlow({ smsCode: code, infoMessage: '已通过短信转发收到验证码，正在自动提交…' });
+          await smsConfirmRef.current('', code);
+          return;
+        }
+      } catch {
+        // Keep waiting for the forwarder; manual input remains available.
+      }
+      checks += 1;
+      if (!stopped && checks < 150) timer = window.setTimeout(poll, 2000);
+    };
+    timer = window.setTimeout(poll, 1000);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [flow.operation?.operation_id, flow.operation?.requires_sms, flow.smsSent,
+      flow.busy, flow.submitted, flow.confirming, flow.reloginResume, patchFlow]);
 
   const handleCancelOrder = async () => {
     const orderId = flow.paymentOrderId && flow.orderPayable ? flow.paymentOrderId : flow.lockedOrderId;

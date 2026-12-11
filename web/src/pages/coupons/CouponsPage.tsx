@@ -23,10 +23,12 @@ import {
   fetchCouponPending,
   fetchCouponsAccounts,
   fetchCouponsList,
+  fetchCouponSmsWebhook,
 } from '../../api/coupons';
 import type {
   CouponItem,
   CouponNoticesResponse,
+  CouponSmsWebhookConfig,
   PendingCouponOrder,
 } from '../../api/coupons';
 import type { AccountPublic, CouponReminderAccount } from '../../api/types';
@@ -80,6 +82,10 @@ export function CouponsPage() {
   const [feedback, setFeedback] = useState('');
   const [syncText, setSyncText] = useState('选择账号后查询卡券。');
   const [notices, setNotices] = useState<CouponNoticesResponse | null>(null);
+  const [smsHookOpen, setSmsHookOpen] = useState(false);
+  const [smsHook, setSmsHook] = useState<CouponSmsWebhookConfig | null>(null);
+  const [smsHookError, setSmsHookError] = useState('');
+  const [smsHookLoading, setSmsHookLoading] = useState(false);
 
   const [detailItem, setDetailItem] = useState<CouponItem | null>(null);
   const [modalMode, setModalMode] = useState<CouponModalMode | null>(null);
@@ -209,6 +215,19 @@ export function CouponsPage() {
       setNotices(res);
     } catch {
       // Ignore secondary notice errors
+    }
+  }, []);
+
+  const openSmsHook = useCallback(async () => {
+    setSmsHookOpen(true);
+    setSmsHookLoading(true);
+    setSmsHookError('');
+    try {
+      setSmsHook(await fetchCouponSmsWebhook());
+    } catch (error) {
+      setSmsHookError(error instanceof Error ? error.message : '短信 Webhook 配置读取失败。');
+    } finally {
+      setSmsHookLoading(false);
     }
   }, []);
 
@@ -539,13 +558,18 @@ export function CouponsPage() {
                 : '选择账号查询话费券、流量券及待支付订单'}
             </Text>
           </div>
-          <Button
-            icon={<ReloadOutlined />}
-            loading={loading}
-            onClick={() => void refresh(true)}
-          >
-            刷新卡券
-          </Button>
+          <Space>
+            <Button onClick={() => void openSmsHook()}>
+              短信自动接收
+            </Button>
+            <Button
+              icon={<ReloadOutlined />}
+              loading={loading}
+              onClick={() => void refresh(true)}
+            >
+              刷新卡券
+            </Button>
+          </Space>
         </Flex>
 
         {feedback && (
@@ -857,6 +881,53 @@ export function CouponsPage() {
                   || '官方暂未提供详细使用说明，请在中国移动 APP 中查看。'}
               </Paragraph>
             </div>
+          </Flex>
+        )}
+      </Modal>
+
+      <Modal
+        open={smsHookOpen}
+        title="短信自动接收"
+        width={640}
+        footer={<Button onClick={() => setSmsHookOpen(false)}>关闭</Button>}
+        onCancel={() => setSmsHookOpen(false)}
+        destroyOnHidden
+      >
+        {smsHookLoading ? (
+          <Text type="secondary">正在读取 Webhook 配置…</Text>
+        ) : smsHookError ? (
+          <Alert type="error" showIcon title={smsHookError} />
+        ) : smsHook && (
+          <Flex vertical gap={12}>
+            <Alert
+              type="info"
+              showIcon
+              title="用券窗口打开并点击“获取验证码”后，短信转发程序把验证码 POST 到下面地址，工作台会自动填入并提交。"
+            />
+            <div>
+              <Text strong>Webhook 地址</Text>
+              <Paragraph copyable style={{ marginBottom: 0, wordBreak: 'break-all' }}>
+                {smsHook.url}
+              </Paragraph>
+            </div>
+            <div>
+              <Text strong>请求头</Text>
+              <Paragraph copyable style={{ marginBottom: 0, wordBreak: 'break-all' }}>
+                {smsHook.header}
+              </Paragraph>
+            </div>
+            <div>
+              <Text strong>请求体示例</Text>
+              <Paragraph copyable style={{ marginBottom: 0, whiteSpace: 'pre-wrap' }}>
+                {JSON.stringify(smsHook.sample, null, 2)}
+              </Paragraph>
+            </div>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              {smsHook.note} 也支持内容字段 text；短信里的验证码须是唯一的 6 位数字。
+            </Text>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              SmsForwarder 可用自定义请求体，把短信内容变量放进 text 字段，并在请求头加 Authorization。
+            </Text>
           </Flex>
         )}
       </Modal>

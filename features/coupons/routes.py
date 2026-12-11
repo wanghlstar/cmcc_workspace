@@ -12,7 +12,8 @@ from features.coupons.client import CouponError, SORTS as COUPON_SORTS
 from features.coupons.native_captcha import RechargeCaptcha
 from features.coupons.native_device import NativeRechargeDevices
 from features.coupons.notices import CouponNotices
-from features.coupons.use import CouponUseManager
+from features.coupons.sms_webhook import CouponSmsWebhook
+from features.coupons.use import CouponUseError, CouponUseManager
 from workspace.accounts.login import AppCredentialError, AppLoginError
 from workspace.ui_assets import render_ui_page
 
@@ -21,6 +22,8 @@ def register_coupons(app, coordinator, *, database, credential_cache):
     """Assemble coupon notices/uses/captcha proxy, wire coordinator hooks, and register routes."""
     unified = coordinator.unified
     register_coupon_captcha(app)
+    sms_webhook = CouponSmsWebhook(database)
+    app.extensions['coupon_sms_webhook'] = sms_webhook
 
     def notice_snapshots():
         with unified.lock:
@@ -80,6 +83,65 @@ def register_coupons(app, coordinator, *, database, credential_cache):
         with coupon_uses.lock:
             submissions = dict(coupon_uses.data)
         return coupon_uses.reminders.summary([row['id'] for row in unified.public()], submissions)
+
+    @app.get('/api/coupons/sms-webhook')
+    def coupon_sms_webhook_config():
+        if sms_webhook.load_error:
+            raise CouponError('短信 Webhook 密钥保存失败，请检查数据库权限后重启服务。',
+                              'SMS_WEBHOOK_STORAGE', 503)
+        return jsonify(
+            url=request.host_url.rstrip('/') + '/api/coupons/sms-hook',
+            token=sms_webhook.token,
+            header='Authorization: Bearer ' + sms_webhook.token,
+            sample={
+                'sender': '10086',
+                'text': '【中国移动】您的验证码是 123456，请在 5 分钟内使用。',
+                'title': '工作台账号备注或手机号',
+            },
+            note='可在 text、remark 或 title 中带手机号/工作台账号备注；同时有多个卡券等待验证时必须提供手机号、备注或 operation_id。验证码只在内存中等待当前用券窗口使用。',
+        )
+
+    @app.post('/api/coupons/sms-hook')
+    def coupon_sms_hook():
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            payload = request.form.to_dict() or request.args.to_dict()
+        if not isinstance(payload, dict) or not payload:
+            return jsonify(error='请使用 JSON 或表单提交短信内容。'), 400
+        if not sms_webhook.authenticated(request.headers.get('Authorization', ''), payload.get('token')):
+            return jsonify(error='Webhook 鉴权失败。'), 401
+        content = next((payload.get(key) for key in ('content', 'text', 'message', 'body', 'sms', 'msg')
+                        if isinstance(payload.get(key), str)), '')
+        if not isinstance(content, str) or not content.strip() or len(content) > 4096:
+            return jsonify(error='短信内容缺失或过长。'), 400
+        operation_id = payload.get('operation_id')
+        phone = payload.get('phone', payload.get('to'))
+        sender = payload.get('sender', payload.get('from', ''))
+        remark = (payload.get('remark') or payload.get('account')
+                  or payload.get('name') or payload.get('title') or payload.get('user'))
+        login_id = None
+        if isinstance(remark, str) and remark.strip():
+            digits = re.sub(r'\D', '', remark)
+            if len(digits) >= 11:
+                phone = remark
+            for account in unified.public():
+                if remark.strip() in (account.get('name'), account.get('phone_masked')):
+                    login_id = account['id']
+                    break
+        try:
+            result = coupon_uses.receive_sms(
+                content, sender=sender if isinstance(sender, str) else '',
+                operation_id=operation_id if isinstance(operation_id, str) and operation_id else None,
+                phone=phone if isinstance(phone, str) else None,
+                login_id=login_id,
+            )
+        except CouponUseError as error:
+            return jsonify(error=str(error), code=error.code), error.status
+        return jsonify(result), 202
+
+    @app.get('/api/coupons/use/sms-status')
+    def coupon_use_sms_status():
+        return jsonify(coupon_uses.sms_status(request.args.get('operation_id', '')))
 
     @app.get('/coupons')
     def coupons_page():

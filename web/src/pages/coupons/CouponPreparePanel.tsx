@@ -111,6 +111,11 @@ export function CouponPreparePanel({
                   {smsSent ? '重新获取验证码' : '获取验证码'}
                 </Button>
               </Space.Compact>
+              {smsSent && (
+                <Text type="secondary" style={{ display: 'block', marginTop: 6, fontSize: 12 }}>
+                  已发送。若已配置手机短信转发，验证码会自动填入并提交；也可以手动输入。
+                </Text>
+              )}
             </div>
           )}
         </>

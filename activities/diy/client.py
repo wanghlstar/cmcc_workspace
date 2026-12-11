@@ -22,8 +22,12 @@ from workspace.http_transport import RequestException, requests
 
 ORIGIN = 'https://wx.10086.cn'
 BASE = ORIGIN + '/qwhdhub'
-READ_PREFIXES = ('/qwhdhub/diyTask/list/', '/qwhdhub/diyLottery/period/remain/')
-WRITE_PREFIXES = ('/qwhdhub/diyTask/finish/', '/qwhdhub/diyLottery/lotterySafely/')
+READ_PREFIXES = ('/qwhdhub/diyTask/list/', '/qwhdhub/diyLottery/period/remain/',
+                 '/qwhdhub/api/diyLxWelfareOfficer/diyQueryClockInRecordList',
+                 '/qwhdhub/api/diyLxWelfareOfficer/diyQueryAllPrize',
+                 '/qwhdhub/api/diyLxWelfareOfficer/diyQueryPrizeList')
+WRITE_PREFIXES = ('/qwhdhub/diyTask/finish/', '/qwhdhub/diyLottery/lotterySafely/',
+                  '/qwhdhub/api/diyLxWelfareOfficer/diyLotterySafely')
 
 
 class DiyError(Exception):
@@ -169,3 +173,24 @@ class DiyClient:
                 return None
             data = read_code(result, stage='抽奖')
             return (data or [{}])[0] if isinstance(data, list) else None
+
+
+    def welfare_snapshot(self, entry):
+        """Read welfare-officer weekly clock records, prize catalog, and claimed prizes."""
+        with self.session(entry) as (client, referer):
+            clock = read_code(self._call(client, referer,
+                '/qwhdhub/api/diyLxWelfareOfficer/diyQueryClockInRecordList',
+                method='POST', body={}), stage='福利官打卡记录')
+            catalog = read_code(self._call(client, referer,
+                '/qwhdhub/api/diyLxWelfareOfficer/diyQueryAllPrize'), stage='福利官奖品目录')
+            mine = read_code(self._call(client, referer,
+                '/qwhdhub/api/diyLxWelfareOfficer/diyQueryPrizeList',
+                method='POST', body={}), stage='福利官已领奖品')
+            return clock, catalog, mine
+
+    def welfare_claim(self, entry, level):
+        with self.session(entry) as (client, referer):
+            return read_code(self._call(client, referer,
+                '/qwhdhub/api/diyLxWelfareOfficer/diyLotterySafely',
+                method='POST', body={'level': int(level), 'batchFlag': False}, writing=True),
+                stage='领取福利官奖品', writing=True)

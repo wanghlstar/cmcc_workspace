@@ -39,6 +39,7 @@ ROUTES: dict[str, str] = {
     'lingxi-kouling': 'src/entries/kouling.tsx',
     'cloud-tasks': 'src/entries/cloud-tasks.tsx',
     'daily-gold': 'src/entries/daily-gold.tsx',
+    'welfare-officer': 'src/entries/welfare-officer.tsx',
     'access': 'src/entries/access.tsx',
     'feature-disabled': 'src/entries/feature-disabled.tsx',
 }
@@ -67,6 +68,7 @@ DEFAULT_ENABLED_ROUTES = frozenset((
     'lingxi-kouling',
     'cloud-tasks',
     'daily-gold',
+    'welfare-officer',
     'access',
     'feature-disabled',
 ))
@@ -94,6 +96,7 @@ SPA_ROUTE_KEYS = (
     'lingxi-kouling',
     'cloud-tasks',
     'daily-gold',
+    'welfare-officer',
 )
 
 

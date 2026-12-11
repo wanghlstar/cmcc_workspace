@@ -21,7 +21,7 @@
     interval: 2,
   };
 
-  let model = { accounts: [], settings: { ...DEFAULT_SETTINGS }, campaign: {}, warning: '' };
+  let model = { accounts: [], settings: { ...DEFAULT_SETTINGS }, campaign: {}, schedule: {}, warning: '' };
   let selected = '';
   let loading = false;
   let pendingLoad = false;
@@ -168,9 +168,14 @@
     $('kouling-warning').textContent = warning;
     $('kouling-warning').hidden = !warning;
 
+    const scheduleText = model.schedule?.text || '周二、周四';
     $('kouling-subtitle').textContent = cfg.enabled
-      ? `自动计划：${cfg.fetch_time} 提前取词保存 → ${cfg.submit_time} 自动发送 ${cfg.repeat_count} 次（间隔 ${cfg.interval} 秒），活动时段 10:00—23:00。`
+      ? `自动计划：仅${scheduleText}，${cfg.fetch_time} 提前取词保存 → ${cfg.submit_time} 自动发送 ${cfg.repeat_count} 次（间隔 ${cfg.interval} 秒），活动时段 10:00—23:00。`
       : '已暂停自动参与；可随时手动刷新取词、单次发送或按配置多次参与。';
+    $('kouling-schedule').textContent = model.schedule?.today_active
+      ? `今天是活动日（${scheduleText}）：自动任务按计划运行。`
+      : `今天不是活动日（仅${scheduleText}有口令红包）：自动任务静默，可手动核对状态。`;
+    $('kouling-schedule').classList.toggle('kouling-muted', !model.schedule?.today_active);
 
     $('kouling-current-account').textContent = label(account);
     $('kouling-content').setAttribute('aria-busy', String(!!(account?.refreshing || account?.running)));

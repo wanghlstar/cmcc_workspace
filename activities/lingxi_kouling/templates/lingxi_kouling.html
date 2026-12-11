@@ -26,6 +26,7 @@
   </header>
 
   <p id="kouling-warning" class="kouling-notice" hidden></p>
+  <p id="kouling-schedule" class="kouling-notice">自动任务仅在周二、周四运行；其他日期静默，可手动核对状态。</p>
   <p id="kouling-feedback" class="kouling-feedback" role="status" aria-live="polite" hidden></p>
 
   <label class="kouling-mobile-account" for="kouling-account-select">共享账号
@@ -131,7 +132,7 @@
       <button type="button" class="close quiet" data-kouling-close="kouling-settings" aria-label="关闭自动设置">×</button>
     </header>
     <label class="kouling-toggle" for="kouling-enabled">
-      <span>每日自动取词并定时多次参与</span>
+      <span>活动日（周二、周四）自动取词并定时多次参与</span>
       <input id="kouling-enabled" type="checkbox" switch>
     </label>
     <div class="kouling-field-grid">
@@ -152,7 +153,7 @@
         <input id="kouling-interval" type="number" min="0.5" max="30" step="0.5" required>
       </label>
     </div>
-    <p class="kouling-muted">活动时段为北京时间 10:00—23:00（口令通常提前发布）。默认 09:00:00 提前查询并保存今日口令、准备好灵犀凭据；到达 09:59:50 后按设定次数与间隔自动发送，发送结束后做两次官方记录复查。23:00 后停止当日自动检查；已中奖、已抢完或达上限自动跳过。</p>
+    <p class="kouling-muted">自动任务仅在周二、周四运行（北京时间 10:00—23:00），其他日期静默。活动日默认 09:00:00 提前查询并保存口令、准备好灵犀凭据；到达 09:59:50 后按设定次数与间隔自动发送，发送结束后做两次官方记录复查。23:00 后停止当日自动检查；已中奖、已抢完或达上限自动跳过。</p>
     <p id="kouling-settings-error" class="kouling-error" role="alert"></p>
     <footer class="kouling-actions">
       <button type="button" class="secondary" data-kouling-close="kouling-settings">取消</button>

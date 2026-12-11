@@ -28,6 +28,8 @@ from .client import (
 SCOPE = 'lingxi-kouling'
 ACTIVE_START_HOUR = 10
 ACTIVE_END_HOUR = 23
+ACTIVE_WEEKDAYS = (2, 4)
+ACTIVE_WEEKDAY_LABELS = ('周二', '周四')
 SETTINGS = {
     'enabled': True,
     'fetch_time': '09:00:00',
@@ -211,7 +213,8 @@ class KoulingScheduler:
         with self.lock:
             campaign = deepcopy(self.data['campaign'])
         now = self.now()
-        return {**campaign, 'active': True, 'ended': False, 'server_time': now.isoformat()}
+        return {**campaign, 'active': True, 'ended': False, 'server_time': now.isoformat(),
+                'active_weekdays': list(ACTIVE_WEEKDAYS), 'active_weekday_labels': list(ACTIVE_WEEKDAY_LABELS)}
 
     def status(self) -> dict:
         today = self.now().date().isoformat()
@@ -234,12 +237,19 @@ class KoulingScheduler:
                         'refreshing': account['id'] in self.reading,
                     }
                 )
+        now = self.now()
         return {
             'accounts': rows,
             'settings': _normalize_settings(data.get('settings')),
             'campaign': self.metadata(),
+            'schedule': {
+                'active_weekdays': list(ACTIVE_WEEKDAYS),
+                'active_weekday_labels': list(ACTIVE_WEEKDAY_LABELS),
+                'today_active': now.isoweekday() in ACTIVE_WEEKDAYS,
+                'text': '、'.join(ACTIVE_WEEKDAY_LABELS),
+            },
             'warning': self.warning,
-            'server_time': self.now().isoformat(),
+            'server_time': now.isoformat(),
         }
 
     def settings(self, payload) -> dict:
@@ -997,6 +1007,8 @@ class KoulingScheduler:
         now = self.now()
         settings = _normalize_settings(self.data.get('settings'))
         if not settings.get('enabled') or now.hour >= ACTIVE_END_HOUR:
+            return
+        if now.isoweekday() not in ACTIVE_WEEKDAYS:
             return
 
         today = now.date().isoformat()

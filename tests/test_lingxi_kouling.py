@@ -310,7 +310,7 @@ class KoulingSchedulerTests(unittest.TestCase):
             protect=lambda v: b'enc:' + v,
             unprotect=lambda v: v.removeprefix(b'enc:'),
         )
-        self.clock = datetime(2026, 11, 30, 10, 0, tzinfo=SHANGHAI)
+        self.clock = datetime(2026, 12, 1, 10, 0, tzinfo=SHANGHAI)
         self.accounts = [{'id': 'acc-1', 'name': '主号', 'phone_masked': '138****0001', 'status': 'active'}]
 
     def _make_scheduler(self, script, *, token_ensure=None, token_invalidate=None):
@@ -384,7 +384,7 @@ class KoulingSchedulerTests(unittest.TestCase):
                 return {
                     'component_id': 'cmp-001',
                     'code': 'HAVE_NEW',
-                    'data': {'lxWord': '十点抢红包', 'nextStartTime': '2026-11-30 10:00:00'},
+                    'data': {'lxWord': '十点抢红包', 'nextStartTime': '2026-12-01 10:00:00'},
                     'history': [{'id': 'old-1', 'prizeName': '旧奖品'}],
                     'campaign': {'title': '灵犀口令红包', 'component_id': 'cmp-001', 'rules': '规则'},
                 }
@@ -420,12 +420,12 @@ class KoulingSchedulerTests(unittest.TestCase):
         # 08:59:59 -> neither prepare nor claim
         queued = []
         with patch.object(scheduler, 'queue', side_effect=lambda *a, **kw: queued.append((a, kw))):
-            self.clock = datetime(2026, 11, 30, 8, 59, 59, tzinfo=SHANGHAI)
+            self.clock = datetime(2026, 12, 1, 8, 59, 59, tzinfo=SHANGHAI)
             scheduler.tick()
             self.assertEqual(queued, [])
 
             # 09:00:00 -> triggers prepare
-            self.clock = datetime(2026, 11, 30, 9, 0, 0, tzinfo=SHANGHAI)
+            self.clock = datetime(2026, 12, 1, 9, 0, 0, tzinfo=SHANGHAI)
             scheduler.tick()
             self.assertEqual(queued, [(('acc-1', 'prepare'), {'automatic': True})])
 
@@ -440,12 +440,12 @@ class KoulingSchedulerTests(unittest.TestCase):
         # 09:59:49 -> already prepared, not yet submit_time -> no trigger
         queued.clear()
         with patch.object(scheduler, 'queue', side_effect=lambda *a, **kw: queued.append((a, kw))):
-            self.clock = datetime(2026, 11, 30, 9, 59, 49, tzinfo=SHANGHAI)
+            self.clock = datetime(2026, 12, 1, 9, 59, 49, tzinfo=SHANGHAI)
             scheduler.tick()
             self.assertEqual(queued, [])
 
             # 09:59:50 -> exact second trigger for claim
-            self.clock = datetime(2026, 11, 30, 9, 59, 50, tzinfo=SHANGHAI)
+            self.clock = datetime(2026, 12, 1, 9, 59, 50, tzinfo=SHANGHAI)
             scheduler.tick()
             self.assertEqual(queued, [(('acc-1', 'claim'), {'automatic': True})])
 
@@ -589,18 +589,18 @@ class KoulingSchedulerTests(unittest.TestCase):
 
         scheduler = self._make_scheduler(ReadyScript())
         # Before default 09:00:00 fetch_time -> no auto trigger
-        self.clock = datetime(2026, 11, 30, 8, 55, tzinfo=SHANGHAI)
+        self.clock = datetime(2026, 12, 1, 8, 55, tzinfo=SHANGHAI)
         with patch.object(scheduler, 'queue', side_effect=lambda *a, **kw: queued.append((a, kw))):
             scheduler.tick()
             self.assertEqual(queued, [])
 
             # After 23:00 activity window -> no auto trigger
-            self.clock = datetime(2026, 11, 30, 23, 5, tzinfo=SHANGHAI)
+            self.clock = datetime(2026, 12, 1, 23, 5, tzinfo=SHANGHAI)
             scheduler.tick()
             self.assertEqual(queued, [])
 
             # Late startup at 11:00 inside 10:00-23:00 window -> triggers catchup claim for active account
-            self.clock = datetime(2026, 11, 30, 11, 0, tzinfo=SHANGHAI)
+            self.clock = datetime(2026, 12, 1, 11, 0, tzinfo=SHANGHAI)
             scheduler.tick()
             self.assertEqual(len(queued), 1)
             self.assertEqual(queued[0][0], ('acc-1', 'claim'))
@@ -609,7 +609,7 @@ class KoulingSchedulerTests(unittest.TestCase):
             # Simulate login failure block cleared by login_restored
             scheduler._change(
                 lambda d: d['automatic'].__setitem__(
-                    'acc-1', {'date': '2026-11-30', 'complete': True, 'code': 'APP_LOGIN_REQUIRED'}
+                    'acc-1', {'date': '2026-12-01', 'complete': True, 'code': 'APP_LOGIN_REQUIRED'}
                 )
             )
             queued.clear()
@@ -621,6 +621,20 @@ class KoulingSchedulerTests(unittest.TestCase):
         scheduler._change(lambda d: d['route_tags'].__setitem__('acc-1', {'auth_tag': 'x'}))
         scheduler.forget('acc-1')
         self.assertNotIn('acc-1', scheduler.data['route_tags'])
+
+    def test_automatic_tasks_are_silent_outside_tuesday_and_thursday(self):
+        scheduler = self._make_scheduler(object())
+        queued = []
+        with patch.object(scheduler, 'queue', side_effect=lambda *a, **kw: queued.append((a, kw))):
+            self.clock = datetime(2026, 12, 2, 9, 0, tzinfo=SHANGHAI)  # Wednesday
+            scheduler.tick()
+            self.assertEqual(queued, [])
+            self.assertFalse(scheduler.status()['schedule']['today_active'])
+
+            self.clock = datetime(2026, 12, 3, 9, 0, tzinfo=SHANGHAI)  # Thursday
+            scheduler.tick()
+            self.assertEqual(queued, [(('acc-1', 'prepare'), {'automatic': True})])
+            self.assertTrue(scheduler.status()['schedule']['today_active'])
 
     def test_waiting_window_aligns_to_10am_or_preview_time_and_stops_at_23(self):
         class WaitingScript:
@@ -646,24 +660,24 @@ class KoulingSchedulerTests(unittest.TestCase):
                 raise AssertionError('Should not send when HAVE_NEW')
 
         # Before 10:00 without explicit preview time -> aligns directly to 10:00 (not +60m)
-        self.clock = datetime(2026, 11, 30, 9, 40, tzinfo=SHANGHAI)
+        self.clock = datetime(2026, 12, 1, 9, 40, tzinfo=SHANGHAI)
         sched1 = self._make_scheduler(WaitingScript({'lxWord': '预告口令'}))
         sched1._work('acc-1', automatic=True)
         auto1 = sched1.data['automatic']['acc-1']
         self.assertFalse(auto1['complete'])
-        self.assertEqual(auto1['retry_at'], datetime(2026, 11, 30, 10, 0, tzinfo=SHANGHAI).isoformat())
+        self.assertEqual(auto1['retry_at'], datetime(2026, 12, 1, 10, 0, tzinfo=SHANGHAI).isoformat())
         self.assertIn('预告口令：预告口令', sched1.data['observations']['acc-1']['next_hint'])
 
         # With explicit official nextStartTime inside 10:00-23:00 -> aligns to that preview time (+2s)
-        self.clock = datetime(2026, 11, 30, 10, 5, tzinfo=SHANGHAI)
-        sched2 = self._make_scheduler(WaitingScript({'nextStartTime': '2026-11-30 14:00:00'}))
+        self.clock = datetime(2026, 12, 1, 10, 5, tzinfo=SHANGHAI)
+        sched2 = self._make_scheduler(WaitingScript({'nextStartTime': '2026-12-01 14:00:00'}))
         sched2._work('acc-1', automatic=True)
         auto2 = sched2.data['automatic']['acc-1']
         self.assertFalse(auto2['complete'])
-        self.assertEqual(auto2['retry_at'], datetime(2026, 11, 30, 14, 0, 2, tzinfo=SHANGHAI).isoformat())
+        self.assertEqual(auto2['retry_at'], datetime(2026, 12, 1, 14, 0, 2, tzinfo=SHANGHAI).isoformat())
 
         # At 22:30 (next +60m would cross 23:00) -> marks complete for today
-        self.clock = datetime(2026, 11, 30, 22, 30, tzinfo=SHANGHAI)
+        self.clock = datetime(2026, 12, 1, 22, 30, tzinfo=SHANGHAI)
         sched3 = self._make_scheduler(WaitingScript({}))
         sched3._work('acc-1', automatic=True)
         self.assertTrue(sched3.data['automatic']['acc-1']['complete'])

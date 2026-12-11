@@ -10,12 +10,17 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from curl_cffi import requests
 
 from features.coupons.client import (APP_TOKEN_PATH, ENTRY, GCM_KEY, ORIGIN, CouponClient, CouponError,
-                           _cbc_encrypt, _payload)
+                           _cbc_decrypt, _cbc_encrypt, _payload)
 from workspace.accounts.credentials import CredentialCache
 from workspace.accounts.login import AppCredentialError
 
 SNAPSHOT = {'phone': '13800000000', 'cookie': 'JSESSIONID=fake-app-secret',
             'profile': {}, 'credential_revision': 1}
+MODERN = {'phone': '13800000000', 'cookie': 'JSESSIONID=fake-app-secret; UID=modern1234',
+          'profile': {'provinceCode': '851', 'cityCode': '0853', 'carrierOperator': '002'},
+          'credential_revision': 1,
+          'app_context': {'device_id': '0123456789abcdef', 'device': {'sb': 'meizu', 'sn': 'MEIZU 21',
+                                                                   'imei': 'oaid:modern'}}}
 
 
 def encoded(data, *, gcm=False):
@@ -46,6 +51,8 @@ class Session:
         self.status_code = '8'
         self.cookies = requests.Cookies()
         self.msg_id = base64.b64encode(_cbc_encrypt('official-msg-id').encode()).decode()
+        self.init_body = None
+        self.init_fail_code = ''
 
     def get(self, url, **options):
         self.calls.append((url, options))
@@ -58,6 +65,11 @@ class Session:
 
     def post(self, url, *, json, **options):
         self.posts.append((url, json, options))
+        if '/initMessage?' in url:
+            self.init_body = globals()['json'].loads(_cbc_decrypt(json['data']))
+            if self.init_fail_code:
+                return Response({'retCode': self.init_fail_code, 'retMsg': 'private upstream detail'})
+            return Response(encoded({'msgId': self.msg_id, 'encryptStr': 'private'}), url=url)
         blob = base64.b64decode(base64.b64decode(json['inParam']))
         body = globals()['json'].loads(AESGCM(GCM_KEY).decrypt(blob[:12], blob[12:], None))
         if self.fail_code:
@@ -282,6 +294,41 @@ class CouponClientTests(unittest.TestCase):
         self.assertEqual(error.exception.code, 'UPSTREAM_NETWORK')
         self.assertNotIn('private', str(error.exception))
         self.assertTrue(self.session.closed)
+
+
+class ModernWalletTests(unittest.TestCase):
+    def setUp(self):
+        self.session = Session()
+        self.provider = Mock(return_value=deepcopy(MODERN))
+        self.flow = Mock()
+        self.client = CouponClient(self.provider, session_factory=lambda: self.session,
+                                   app_factory=lambda _: self.flow)
+
+    def test_init_message_uses_uid_and_device_without_old_token_exchange(self):
+        result = self.client.query(sort='recent')
+        self.assertEqual(len(result['items']), 1)
+        self.flow.call.assert_not_called()
+        self.assertEqual(self.session.init_body['UID'], 'modern1234')
+        self.assertEqual(self.session.init_body['sign'],
+                         __import__('hmac').new(b'', b'B3A128FAmodern1234B3A128FA',
+                                                __import__('hashlib').md5).hexdigest())
+        device = self.session.init_body['deviceInfo']
+        self.assertEqual((device['sb'], device['sn'], device['osType'], device['loginProvince']),
+                         ('meizu', 'MEIZU 21', 'android', '851'))
+        self.assertEqual(len(self.session.posts), 2)
+        self.assertIn('pcardAndGiftQry', self.session.posts[1][0])
+        self.assertTrue(self.session.posts[1][1].get('msgId'))
+        for secret in (MODERN['cookie'], self.session.msg_id, 'modern1234'):
+            self.assertNotIn(secret, json.dumps(result))
+
+    def test_init_message_maintenance_does_not_call_primary_recovery(self):
+        self.session.init_fail_code = '999996'
+        self.client.app_session_recover = Mock()
+        with self.assertRaises(CouponError) as error:
+            self.client.query()
+        self.assertEqual(error.exception.code, 'UPSTREAM_UNAVAILABLE')
+        self.client.app_session_recover.assert_not_called()
+        self.assertEqual(len(self.session.posts), 1)
 
 
 class CouponApiTests(unittest.TestCase):

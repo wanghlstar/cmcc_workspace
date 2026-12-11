@@ -7,6 +7,7 @@ import base64
 from contextlib import contextmanager, nullcontext
 from datetime import datetime
 import hashlib
+import hmac
 import json
 import re
 import time
@@ -173,7 +174,52 @@ class CouponClient:
             raise CouponError('卡券服务响应格式异常。', 'UPSTREAM_FORMAT')
         return value
 
-    def _authenticate(self,client,snapshot,current):
+    def _wallet_identity(self, client, snapshot, current):
+        """Establish the appsso2 wallet session from the APP UID (no ticket exchange)."""
+        phone = str(snapshot['phone'])
+        profile = snapshot.get('profile') or {}
+        uid = re.search(r'(?:^|;)\s*UID=(\w+)', snapshot['cookie'])
+        if uid is None:
+            raise CouponError('APP 凭据未包含卡券身份，请重新登录账号。', 'APP_LOGIN_REQUIRED', 401)
+        context = snapshot.get('app_context') or {}
+        saved_device = context.get('device') or {}
+        device = {key: profile.get(key) or saved_device.get(key) or '' for key in
+                  ('sb', 'sn', 'packageName', 'imei')}
+        device.update({
+            'sb': device['sb'] or 'Xiaomi',
+            'sn': device['sn'] or '2210132C',
+            'packageName': device['packageName'] or 'com.greenpoint.android.mc10086.activity',
+            'osType': 'android',
+            'loginProvince': str(profile.get('provinceCode') or ''),
+            'loginCity': str(profile.get('cityCode') or ''),
+        })
+        android_id = str(context.get('device_id') or '')[:16]
+        device['imei'] = str(device['imei'] or ('AndroidId:' + android_id + '0' if android_id else ''))
+        signed = 'B3A128FA' + uid[1] + 'B3A128FA'
+        assertion = {'UID': uid[1],
+                     'sign': hmac.new(b'', signed.encode(), hashlib.md5).hexdigest(),
+                     'deviceInfo': device}
+        client.headers.update({
+            'payPhoneNo': base64.b64encode(_cbc_encrypt(phone).encode()).decode() + phone[5:7],
+            'provcode': str(profile.get('provinceCode') or ''),
+            'Content-Type': 'application/json; charset=utf-8',
+            'Accept': 'application/json, text/javascript, */*; q=0.01',
+            'X-Requested-With': 'XMLHttpRequest',
+        })
+        current()
+        response = client.post(ORIGIN + '/i/v1/cust/initMessage?' + str(int(time.time() * 1000)),
+            json={'data': _cbc_encrypt(json.dumps(assertion, ensure_ascii=False, separators=(',', ':'))),
+                  'channel': '12'}, timeout=(10, 25), allow_redirects=False)
+        data = _unpack(self._json(response), allow_non_object=True)
+        if not data.get('msgId'):
+            raise CouponError('官方未返回卡券会话，请重新打开卡券页面。', 'WALLET_INIT_FAILED', 409)
+        current()
+        carrier = profile.get('carrierOperator')
+        return {'number': phone, 'login_type': '3' if carrier and carrier != '002' else '0',
+                'province': str(profile.get('provinceCode') or ''), 'msg_id': data['msgId']}
+
+    def _legacy_authenticate(self, client, snapshot, current):
+        """Compatibility path for credentials imported without the APP UID cookie."""
         code, token, _ = fetch_big_net_token(self.app_factory(snapshot),
             source_id='019020', url=self.entry, phone=snapshot['phone'])
         if code == '410000':
@@ -182,12 +228,12 @@ class CouponClient:
             raise error
         if code in ('400007', '420000'):
             raise CouponError('APP 登录已过期，请在账号管理重新登录。', 'APP_LOGIN_REQUIRED', 401)
-        if code in ('000001','999996','999997'):
-            raise CouponError('官方卡券认证服务暂不可用（'+code+'），请查看官方公告后稍后重试。','UPSTREAM_UNAVAILABLE',503)
+        if code in ('000001', '999996', '999997'):
+            raise CouponError('官方卡券认证服务暂不可用（' + code + '），请查看官方公告后稍后重试。', 'UPSTREAM_UNAVAILABLE', 503)
         if code != '000000' or not token:
             raise CouponError('APP 未返回卡券认证令牌，请校验共享账号后重试。', 'APP_TOKEN_FAILED')
         current()
-        response = client.get(ORIGIN+'/i/v1/auth/getArtifact2', params={
+        response = client.get(ORIGIN + '/i/v1/auth/getArtifact2', params={
             'channelID': '12014', 'backUrl': self.entry, 'token': token,
         }, timeout=(10, 25), allow_redirects=False)
         for _ in range(8):
@@ -202,16 +248,16 @@ class CouponClient:
             raise CouponError('卡券认证暂未完成，请稍后重试。', 'SSO_FAILED')
         return {}
 
-    def _identity(self,client,phone):
-        data = _unpack(self._json(client.get(ORIGIN+'/i/v1/auth/loginfo',timeout=(10,20),allow_redirects=False)))
+    def _legacy_identity(self, client, phone):
+        data = _unpack(self._json(client.get(ORIGIN + '/i/v1/auth/loginfo', timeout=(10, 20), allow_redirects=False)))
         if str(data.get('userType')) == '2':
-            raise CouponError('卡券账号尚未登录，请校验共享账号后重试。','COUPON_LOGIN_REQUIRED',401)
+            raise CouponError('卡券账号尚未登录，请校验共享账号后重试。', 'COUPON_LOGIN_REQUIRED', 401)
         login = str(data.get('loginValue') or '')
-        number = login.replace('******',str(data.get('safeCode') or ''))
+        number = login.replace('******', str(data.get('safeCode') or ''))
         if number != phone:
-            raise CouponError('卡券认证返回的账号不一致，本次已停止。','ACCOUNT_MISMATCH',409)
-        return {'number':number,'login_type':'0' if str(data.get('userType')) == '4' else '1',
-                'province':str(data.get('provice') or ''),'msg_id':data.get('msgId') or ''}
+            raise CouponError('卡券认证返回的账号不一致，本次已停止。', 'ACCOUNT_MISMATCH', 409)
+        return {'number': number, 'login_type': '0' if str(data.get('userType')) == '4' else '1',
+                'province': str(data.get('provice') or ''), 'msg_id': data.get('msgId') or '', '_legacy': True}
 
     @contextmanager
     def _session(self, *, recover_login=True):
@@ -227,41 +273,51 @@ class CouponClient:
         client = self.session_factory()
         client.headers.update({'User-Agent':APP_UA,'Referer':self.entry,'Origin':ORIGIN})
         app_recovered = False
-        def authenticate():
+        modern = re.search(r'(?:^|;)\s*UID=\w+', snapshot['cookie']) is not None
+        def recover_once(authenticate):
             nonlocal app_recovered
-            current()
-            material = self.credentials_provider()
             try:
-                return self._authenticate(client,material,current)
+                return authenticate()
             except CouponError as error:
-                if error.code != 'APP_SESSION_EXPIRED' or not recover_login or app_recovered or self.app_session_recover is None:
+                if error.code not in ('APP_SESSION_EXPIRED', 'COUPON_LOGIN_REQUIRED') or not recover_login or app_recovered or self.app_session_recover is None:
                     raise
                 app_recovered = True
-                self.app_session_recover(material)
+                self.app_session_recover(self.credentials_provider())
                 current()
-                # The failed exchange has not established a wallet or OTP session.
                 client.cookies.clear()
-                return self._authenticate(client,self.credentials_provider(),current)
+                return authenticate()
         try:
-            if self.credential_cache is None:
-                authenticate()
+            if modern:
+                identity = recover_once(lambda: self._wallet_identity(client, self.credentials_provider(), current))
             else:
-                self.credential_cache.connect('coupon-wallet:12014',snapshot,client,authenticate,
-                    expiry_excluded_cookies=('stc-rrt-token',))
-            # loginfo supplies a fresh flow-specific msgId. It must not be
-            # cached along with the reusable wallet login cookies.
-            for attempt in range(2):
-                try:
-                    identity = self._identity(client,snapshot['phone'])
-                    break
-                except CouponError as error:
-                    if error.code != 'COUPON_LOGIN_REQUIRED' or not recover_login or self.credential_cache is None or attempt or not self.credential_cache.recover(client):raise
+                def legacy_authenticate():
+                    nonlocal app_recovered
+                    current()
+                    material = self.credentials_provider()
+                    try:
+                        return self._legacy_authenticate(client, material, current)
+                    except CouponError as error:
+                        if error.code != 'APP_SESSION_EXPIRED' or not recover_login or app_recovered or self.app_session_recover is None:
+                            raise
+                        app_recovered = True
+                        self.app_session_recover(material)
+                        current()
+                        client.cookies.clear()
+                        return self._legacy_authenticate(client, self.credentials_provider(), current)
+                if self.credential_cache is None:
+                    legacy_authenticate()
+                else:
+                    self.credential_cache.connect('coupon-wallet:12014', snapshot, client,
+                        legacy_authenticate, expiry_excluded_cookies=('stc-rrt-token',))
+                for attempt in range(2):
+                    try:
+                        identity = self._legacy_identity(client, snapshot['phone'])
+                        break
+                    except CouponError as error:
+                        if error.code != 'COUPON_LOGIN_REQUIRED' or not recover_login or attempt or self.credential_cache is None or not self.credential_cache.recover(client):
+                            raise
             current()
             yield client,identity,current
-        except CouponError as error:
-            if error.code == 'COUPON_LOGIN_REQUIRED' and self.credential_cache is not None and getattr(client,'_credential_binding',None):
-                self.credential_cache.invalidate(client)
-            raise
         except AppLoginError as error:
             raise CouponError('APP 卡券认证失败，请校验共享账号后重试。','APP_TOKEN_FAILED') from error
         except requests.RequestsError as error:
@@ -306,13 +362,14 @@ class CouponClient:
                     return {'items': list({item['id']: item for item in items}.values()), 'page': page,
                             'total': total, 'has_more': more}
                 except CouponError as error:
-                    if error.code != 'COUPON_LOGIN_REQUIRED' or self.credential_cache is None or not getattr(client,'_credential_binding',None):
+                    if error.code != 'COUPON_LOGIN_REQUIRED' or wallet_session is not None or not recover_login or attempt:
                         raise
-                    if wallet_session is None and recover_login and not attempt and self.credential_cache.recover(client):
-                        # Re-authentication also replaces the flow-specific msgId.
-                        # Never replay a query encrypted with the old wallet's msgId.
-                        current()
-                        user = self._identity(client,number)
-                        continue
-                    self.credential_cache.invalidate(client)
-                    raise
+                    # The flow-specific msgId expired; establish a fresh wallet session
+                    # instead of replaying the query with the old msgId.
+                    current()
+                    if user.get('_legacy'):
+                        self._legacy_authenticate(client, self.credentials_provider(), current)
+                        user = self._legacy_identity(client, self.credentials_provider()['phone'])
+                    else:
+                        user = self._wallet_identity(client, self.credentials_provider(), current)
+                    continue

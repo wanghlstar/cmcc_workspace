@@ -113,13 +113,16 @@ class WelfareOfficerScheduler:
                          'running': login_id in self.running,
                          'next_run_at': None if not self.data['settings'].get('enabled')
                          or not self.automation.enabled(SCOPE, login_id)
-                         else self._next(now).isoformat()})
+                         else self._next(now, login_id).isoformat()})
         return {'settings': deepcopy(self.data['settings']), 'accounts': rows,
                 'server_time': now.isoformat(), 'warning': self.warning}
 
-    def _next(self, now):
+    def _next(self, now, login_id=None):
         hour, minute = self._clock(self.data['settings']['start_time']) or (10, 30)
-        return now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        start = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if login_id and self._record(login_id, now.date().isoformat()):
+            return start + __import__('datetime').timedelta(days=1)
+        return start
 
     def tick(self):
         if self.quit.is_set() or self.load_error or not feature_running():

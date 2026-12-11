@@ -91,19 +91,30 @@ export function CouponUseModal({
               </Button>
             )}
             {!flow.reloginResume && flow.view === 'prepare' && !flow.terminal && flow.operation && (
-              <Button
-                type="primary"
-                loading={flow.confirming}
-                disabled={
-                  flow.busy
-                  || flow.captchaRequired
-                  || (flow.operation.requires_sms && flow.smsCode.length !== 6)
-                  || (flow.operation.kind === 'recharge' && !(flow.operation.choices?.length))
-                }
-                onClick={() => void flow.handleConfirmSubmit()}
-              >
-                {flow.operation.kind === 'recharge' ? '生成支付订单' : '确认兑换'}
-              </Button>
+              flow.operation.requires_sms && !flow.smsSent ? (
+                <Button
+                  type="primary"
+                  loading={flow.busy}
+                  disabled={flow.busy || flow.captchaRequired}
+                  onClick={() => void flow.handleAutoRedeem()}
+                >
+                  自动发码并兑换
+                </Button>
+              ) : (
+                <Button
+                  type="primary"
+                  loading={flow.confirming}
+                  disabled={
+                    flow.busy
+                    || flow.captchaRequired
+                    || (flow.operation.requires_sms && flow.smsCode.length !== 6)
+                    || (flow.operation.kind === 'recharge' && !(flow.operation.choices?.length))
+                  }
+                  onClick={() => void flow.handleConfirmSubmit()}
+                >
+                  {flow.operation.kind === 'recharge' ? '生成支付订单' : '确认兑换'}
+                </Button>
+              )
             )}
           </Space>
         </Flex>

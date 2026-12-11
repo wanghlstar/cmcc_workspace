@@ -309,6 +309,16 @@ export function useCouponUseFlow(params: UseCouponUseFlowParams) {
     }
   };
 
+  const handleAutoRedeem = async () => {
+    const { operation, busy, submitted, reloginResume, smsSent } = flow;
+    if (!operation?.operation_id || busy || submitted || reloginResume) return;
+    if (operation.requires_sms && !smsSent) {
+      await handleSendSms();
+      return;
+    }
+    await handleConfirmSubmit();
+  };
+
   smsConfirmRef.current = handleConfirmSubmit;
 
   useEffect(() => {
@@ -335,9 +345,9 @@ export function useCouponUseFlow(params: UseCouponUseFlowParams) {
         // Keep waiting for the forwarder; manual input remains available.
       }
       checks += 1;
-      if (!stopped && checks < 150) timer = window.setTimeout(poll, 2000);
+      if (!stopped && checks < 100) timer = window.setTimeout(poll, 3000);
     };
-    timer = window.setTimeout(poll, 1000);
+    timer = window.setTimeout(poll, 5000);
     return () => {
       stopped = true;
       window.clearTimeout(timer);
@@ -395,6 +405,7 @@ export function useCouponUseFlow(params: UseCouponUseFlowParams) {
     setConfirmCancelOpen: (confirmCancelOpen: boolean) => patchFlow({ confirmCancelOpen }),
     handleSendSms,
     handleConfirmSubmit,
+    handleAutoRedeem,
     handleCancelOrder,
     handleCaptchaSuccess,
     handleResumeRelogin,

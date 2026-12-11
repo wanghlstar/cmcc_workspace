@@ -18,7 +18,8 @@ class Controller:
                                                  automation=automation)
 
     def metadata(self):
-        return {}
+        return {'active': not self.deleted, 'ended': False,
+                'server_time': self.scheduler.now().isoformat()}
 
     def busy_login(self, login_id):
         return self.scheduler.busy_login(login_id)

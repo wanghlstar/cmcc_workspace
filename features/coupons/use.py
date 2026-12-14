@@ -209,6 +209,17 @@ class CouponUseManager(CouponOrdersMixin, CouponRedemptionMixin):
                 and self._phone_matches(operation.user['number'], phone)
             ]
         if not candidates:
+            states = [(operation.context is not None, operation.result is None, now < operation.expires,
+                       bool(getattr(operation, 'requires_sms', False)),
+                       bool(operation.sms_sent or operation.serial),
+                       self._phone_matches(operation.user['number'], phone))
+                      for operation in self.operations.values()]
+            logger.warning(
+                'coupon sms unmatched: operations=%d context=%d result=%d live=%d requires_sms=%d sent=%d phone=%d',
+                len(states), sum(state[0] for state in states), sum(not state[1] for state in states),
+                sum(state[2] for state in states), sum(state[3] for state in states),
+                sum(state[4] for state in states), sum(state[5] for state in states),
+            )
             raise CouponUseError('没有等待短信验证的卡券操作，验证码未使用。', 'SMS_OPERATION_MISSING', 404)
         if len(candidates) > 1:
             raise CouponUseError('有多个待验证卡券，请让转发程序附带手机号或操作 ID。',

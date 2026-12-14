@@ -55,7 +55,7 @@ def pick_flow_coupon(items, settings, state, excluded=None):
     for _, amount, item in rows:
         small = amount <= int(settings['small_max_mb'])
         if state['flow_used_mb'] + amount > int(settings['flow_cap_mb']):
-            break
+            continue
         if small and state['small_count'] >= int(settings['small_limit']):
             continue
         if not small and state['large_count'] >= int(settings['large_limit']):

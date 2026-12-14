@@ -45,7 +45,7 @@ class CouponAutoRulesTests(unittest.TestCase):
             item(id='b' * 24, amount='100', expires_at='2026-12-21T10:00:00+08:00'),
         ]
         state = {'flow_used_mb': 900, 'small_count': 0, 'large_count': 0}
-        self.assertIsNone(pick_flow_coupon(items, DEFAULT_SETTINGS, state))
+        self.assertEqual(pick_flow_coupon(items, DEFAULT_SETTINGS, state)['id'], 'b' * 24)
         state = {'flow_used_mb': 800, 'small_count': 2, 'large_count': 0}
         self.assertEqual(pick_flow_coupon(items, DEFAULT_SETTINGS, state)['id'], 'a' * 24)
 

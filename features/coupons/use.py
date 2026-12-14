@@ -240,7 +240,7 @@ class CouponUseManager(CouponOrdersMixin, CouponRedemptionMixin):
             operation.sms_received_at = time.time()
             operation.sms_sender = re.sub(r'[^0-9A-Za-z+*_-]', '', str(sender or ''))[:32]
             operation.expires = max(operation.expires, time.monotonic() + 600)
-        return {'accepted': True, 'message': '验证码已接收，等待工作台自动提交。'}
+        return {'accepted': True, 'message': 'Code received.'}
 
     def sms_status(self, operation_id):
         with self._operation(operation_id) as operation:

@@ -53,6 +53,7 @@ class Session:
         self.msg_id = base64.b64encode(_cbc_encrypt('official-msg-id').encode()).decode()
         self.init_body = None
         self.init_fail_code = ''
+        self.init_codes = []
 
     def get(self, url, **options):
         self.calls.append((url, options))
@@ -67,8 +68,9 @@ class Session:
         self.posts.append((url, json, options))
         if '/initMessage?' in url:
             self.init_body = globals()['json'].loads(_cbc_decrypt(json['data']))
-            if self.init_fail_code:
-                return Response({'retCode': self.init_fail_code, 'retMsg': 'private upstream detail'})
+            code = self.init_codes.pop(0) if self.init_codes else self.init_fail_code
+            if code:
+                return Response({'retCode': code, 'retMsg': 'private upstream detail'})
             return Response(encoded({'msgId': self.msg_id, 'encryptStr': 'private'}), url=url)
         blob = base64.b64decode(base64.b64decode(json['inParam']))
         body = globals()['json'].loads(AESGCM(GCM_KEY).decrypt(blob[:12], blob[12:], None))
@@ -163,6 +165,25 @@ class CouponClientTests(unittest.TestCase):
                 self.assertNotIn('private', str(error.exception))
                 self.assertEqual(self.session.calls, [])
                 self.assertTrue(self.session.closed)
+
+    def test_wallet_identity_999999_refreshes_app_login_once_and_reuses_new_uid(self):
+        self.provider.return_value = deepcopy(MODERN)
+        self.session.init_codes = ['999999']
+        recovered = []
+        def recover(snapshot):
+            recovered.append(snapshot['cookie'])
+            self.provider.return_value = {
+                **MODERN,
+                'cookie': 'JSESSIONID=renewed; UID=refreshed1234',
+                'credential_revision': 2,
+            }
+        self.client.app_session_recover = Mock(side_effect=recover)
+        result = self.client.query()
+        self.assertEqual(len(result['items']), 1)
+        self.client.app_session_recover.assert_called_once()
+        self.assertEqual(recovered, [MODERN['cookie']])
+        self.assertEqual(sum('/initMessage?' in call[0] for call in self.session.posts), 2)
+        self.assertEqual(self.session.init_body['UID'], 'refreshed1234')
 
     def test_primary_timeout_recovers_once_then_uses_new_credentials_for_wallet_auth(self):
         expired = (200, {'retCode':'410000','rspBody':''}, {})

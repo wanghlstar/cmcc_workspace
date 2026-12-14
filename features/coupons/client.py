@@ -210,7 +210,13 @@ class CouponClient:
         response = client.post(ORIGIN + '/i/v1/cust/initMessage?' + str(int(time.time() * 1000)),
             json={'data': _cbc_encrypt(json.dumps(assertion, ensure_ascii=False, separators=(',', ':'))),
                   'channel': '12'}, timeout=(10, 25), allow_redirects=False)
-        data = _unpack(self._json(response), allow_non_object=True)
+        try:
+            data = _unpack(self._json(response), allow_non_object=True)
+        except CouponError as error:
+            if '999999' in str(error):
+                raise CouponError('卡券身份需要刷新，正在尝试恢复 APP 登录。',
+                                  'APP_SESSION_EXPIRED', 401) from error
+            raise
         if not data.get('msgId'):
             raise CouponError('官方未返回卡券会话，请重新打开卡券页面。', 'WALLET_INIT_FAILED', 409)
         current()

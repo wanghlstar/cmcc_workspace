@@ -15,8 +15,14 @@ from recharge.cmcc import SHANGHAI
 
 SCOPE = 'coupon-auto'
 SKIP_ERROR_CODES = frozenset((
-    'TYPE_UNSUPPORTED', 'CHANNEL_UNSUPPORTED', 'VERIFICATION_REQUIRED',
-    'RULE_MISSING', 'SMS_NOT_REQUIRED',
+    'TYPE_UNSUPPORTED', 'CHANNEL_UNSUPPORTED', 'RULE_UNSUPPORTED',
+    'VERIFICATION_REQUIRED', 'RULE_MISSING', 'SMS_NOT_REQUIRED',
+    'ALREADY_SUBMITTED',
+))
+STOP_ERROR_CODES = frozenset((
+    'APP_LOGIN_REQUIRED', 'APP_SESSION_EXPIRED', 'COUPON_LOGIN_REQUIRED',
+    'ACCOUNT_BUSY', 'RATE_LIMITED', '-800', '531022', 'UPSTREAM_NETWORK',
+    'UPSTREAM_HTTP', 'SMS_OPERATION_MISSING', 'RESULT_UNKNOWN',
 ))
 STATE_DEFAULTS = {
     'date': '', 'flow_used_mb': 0, 'small_count': 0, 'large_count': 0,
@@ -225,6 +231,8 @@ class CouponAutoScheduler:
             except CouponUseError as error:
                 if error.code in SKIP_ERROR_CODES:
                     return 'skip'
+                if error.code in STOP_ERROR_CODES and error.code == 'RESULT_UNKNOWN':
+                    state.setdefault('unknown', []).append(item['id'])
                 self._stop(login_id, item, str(error))
                 return 'stop'
             operation_id = prepared.get('operation_id')
@@ -252,6 +260,8 @@ class CouponAutoScheduler:
                 if error.code in SKIP_ERROR_CODES:
                     self.coupon_uses.abandon(operation_id)
                     return 'skip'
+                if error.code in STOP_ERROR_CODES and error.code == 'RESULT_UNKNOWN':
+                    state.setdefault('unknown', []).append(item['id'])
                 self._stop(login_id, item, str(error))
                 return 'stop'
             state_value = result.get('state')

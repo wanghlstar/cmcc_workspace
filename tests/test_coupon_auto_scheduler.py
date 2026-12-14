@@ -1,7 +1,9 @@
 from datetime import datetime
 from threading import Barrier, Thread
+from unittest import mock
 import unittest
 
+from features.coupons._common import CouponUseError
 from features.coupons.auto import DEFAULT_SETTINGS
 from features.coupons.auto_scheduler import (
     STATE_DEFAULTS, CouponAutoError, CouponAutoScheduler,
@@ -368,3 +370,250 @@ class CouponAutoRunTests(unittest.TestCase):
             FakeUses(), storage=storage, now=lambda: now)._state('acc-1')
         self.assertEqual(persisted['flow_used_mb'], 100)
         self.assertEqual(persisted['history'][0]['status'], 'success')
+
+    def _scheduler(self, uses, **kwargs):
+        now = datetime(2026, 12, 14, 8, 5, 0, tzinfo=SHANGHAI)
+        options = dict(storage=Storage(), now=lambda: now, sleep=lambda _: None)
+        options.update(kwargs)
+        return CouponAutoScheduler(uses, **options)
+
+    def test_busy_login_skips_query(self):
+        uses = FakeUses()
+        uses.busy_login = mock.Mock(return_value=True)
+        uses.query = mock.Mock(side_effect=AssertionError('query must not run'))
+        scheduler = self._scheduler(uses)
+
+        result = scheduler.run_account('acc-1')
+
+        self.assertEqual(result, {'state': 'busy', 'message': '账号正在其他用券流程中'})
+        uses.query.assert_not_called()
+
+    def test_prepare_verification_required_skips_and_continues(self):
+        class TwoUses(FakeUses):
+            def query(self, login_id, **kwargs):
+                return {'items': [
+                    {'id': 'a' * 24, 'name': '100MB流量日包券', 'category': 'flow',
+                     'use_kind': 'flow', 'status': 'available', 'amount': '100',
+                     'unit': 'MB'},
+                    {'id': 'b' * 24, 'name': '200MB流量日包券', 'category': 'flow',
+                     'use_kind': 'flow', 'status': 'available', 'amount': '200',
+                     'unit': 'MB'},
+                ], 'has_more': False}
+
+            def prepare(self, login_id, coupon_id):
+                self.calls.append(('prepare', coupon_id))
+                if coupon_id == 'a' * 24:
+                    raise CouponUseError('need verify', 'VERIFICATION_REQUIRED')
+                return {'operation_id': 'op-2'}
+
+            def confirm(self, operation_id, sms_code=''):
+                self.calls.append(('confirm', operation_id, sms_code))
+                return {'state': 'accepted'}
+
+        uses = TwoUses()
+        scheduler = self._scheduler(uses)
+
+        result = scheduler.run_account('acc-1')
+
+        self.assertEqual(result, {'state': 'idle'})
+        self.assertIn(('prepare', 'a' * 24), uses.calls)
+        self.assertIn(('prepare', 'b' * 24), uses.calls)
+        self.assertIn(('confirm', 'op-2', ''), uses.calls)
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['flow_used_mb'], 200)
+        self.assertEqual([row['status'] for row in state['history']],
+                         ['skipped', 'success'])
+
+    def test_confirm_risk_required_abandons(self):
+        class RiskUses(FakeUses):
+            def prepare(self, login_id, coupon_id):
+                self.calls.append(('prepare', coupon_id))
+                return {'operation_id': 'op-1'}
+
+            def confirm(self, operation_id, sms_code=''):
+                self.calls.append(('confirm', operation_id, sms_code))
+                return {'state': 'risk_required', 'message': '风控校验'}
+
+        uses = RiskUses()
+        scheduler = self._scheduler(uses)
+
+        result = scheduler.run_account('acc-1')
+
+        self.assertEqual(result, {'state': 'idle'})
+        self.assertEqual(uses.abandoned, ['op-1'])
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['flow_used_mb'], 0)
+        self.assertEqual(state['history'][0]['status'], 'skipped')
+
+    def test_sms_timeout_abandons_and_stops(self):
+        class TimeoutUses(FakeUses):
+            def prepare(self, login_id, coupon_id):
+                self.calls.append(('prepare', coupon_id))
+                return {'operation_id': 'op-' + coupon_id[:2], 'requires_sms': True}
+
+            def sms_status(self, operation_id):
+                return {'received': False}
+
+        uses = TimeoutUses()
+        ticks = [1000.0]
+
+        def fake_monotonic():
+            return ticks[0]
+
+        def advance(_seconds):
+            ticks[0] += 31
+
+        with mock.patch('features.coupons.auto_scheduler.time.monotonic', fake_monotonic):
+            scheduler = CouponAutoScheduler(
+                uses, storage=Storage(), now=lambda: datetime(
+                    2026, 12, 14, 8, 5, 0, tzinfo=SHANGHAI), sleep=advance)
+            scheduler.save_settings('acc-1', {'sms_timeout_seconds': 30})
+
+            result = scheduler.run_account('acc-1')
+
+        self.assertEqual(result, {'state': 'failed'})
+        self.assertEqual(uses.abandoned, ['op-aa'])
+        self.assertEqual([call for call in uses.calls if call[0] == 'confirm'], [])
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['status'], 'failed')
+        self.assertEqual(state['unknown'], [])
+
+    def test_confirm_result_unknown_marks_unknown_and_stops(self):
+        class UnknownUses(FakeUses):
+            def prepare(self, login_id, coupon_id):
+                self.calls.append(('prepare', coupon_id))
+                return {'operation_id': 'op-1', 'requires_sms': False}
+
+            def confirm(self, operation_id, sms_code=''):
+                self.calls.append(('confirm', operation_id, sms_code))
+                raise CouponUseError('连接中断', 'RESULT_UNKNOWN')
+
+            def query(self, login_id, **kwargs):
+                return {'items': [
+                    {'id': 'a' * 24, 'name': '100MB流量日包券', 'category': 'flow',
+                     'use_kind': 'flow', 'status': 'available', 'amount': '100',
+                     'unit': 'MB'},
+                    {'id': 'b' * 24, 'name': '200MB流量日包券', 'category': 'flow',
+                     'use_kind': 'flow', 'status': 'available', 'amount': '200',
+                     'unit': 'MB'},
+                ], 'has_more': False}
+
+        uses = UnknownUses()
+        notifier = FakeNotifier()
+        scheduler = self._scheduler(uses, notifier=notifier)
+
+        result = scheduler.run_account('acc-1')
+
+        self.assertEqual(result, {'state': 'failed'})
+        self.assertEqual([call for call in uses.calls if call[0] == 'confirm'],
+                         [('confirm', 'op-1', '')])
+        self.assertEqual(notifier.sent, [])
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['unknown'], ['a' * 24])
+        self.assertEqual(state['status'], 'failed')
+        self.assertEqual(state['history'], [])
+        self.assertEqual(state['flow_used_mb'], 0)
+
+    def test_unknown_fee_coupon_is_skipped_on_next_run(self):
+        class FeeUses(FakeUses):
+            def query(self, login_id, **kwargs):
+                return {'items': [
+                    {'id': 'f' * 24, 'name': '1元话费券', 'category': 'fee',
+                     'use_kind': 'exchange', 'status': 'available', 'amount': '1'},
+                ], 'has_more': False}
+
+        uses = FeeUses()
+        scheduler = self._scheduler(uses)
+        scheduler.save_settings('acc-1', {'fee_amount': '1'})
+        scheduler._state('acc-1')['unknown'].append('f' * 24)
+        scheduler._save()
+
+        result = scheduler.run_account('acc-1')
+
+        self.assertEqual(result, {'state': 'idle'})
+        self.assertEqual(uses.calls, [])
+
+    def test_cap_quota_boundaries_prepare_never_called(self):
+        class WatchingUses(FakeUses):
+            def prepare(self, login_id, coupon_id):
+                self.calls.append(('prepare', coupon_id))
+                return {'operation_id': 'op-1', 'requires_sms': False}
+
+            def confirm(self, operation_id, sms_code=''):
+                self.calls.append(('confirm', operation_id, sms_code))
+                return {'state': 'accepted'}
+
+        small = {'id': 'a' * 24, 'name': '100MB流量日包券', 'category': 'flow',
+                 'use_kind': 'flow', 'status': 'available', 'amount': '100',
+                 'unit': 'MB'}
+        large = {'id': 'b' * 24, 'name': '1000MB流量日包券', 'category': 'flow',
+                 'use_kind': 'flow', 'status': 'available', 'amount': '1000',
+                 'unit': 'MB'}
+        cases = (
+            ({'flow_used_mb': 960}, [small], []),
+            ({'small_count': 2}, [small, large], [('prepare', 'b' * 24)]),
+            ({'large_count': 1}, [small, large], [('prepare', 'a' * 24)]),
+        )
+        for state_patch, items, expected_prepare in cases:
+            with self.subTest(state_patch=state_patch):
+                uses = WatchingUses()
+                uses.query = mock.Mock(return_value={'items': items, 'has_more': False})
+                scheduler = self._scheduler(uses)
+                scheduler.save_settings(
+                    'acc-1', {'flow_cap_mb': 1024, 'small_max_mb': 100})
+                scheduler._state('acc-1').update(state_patch)
+                scheduler._save()
+
+                result = scheduler.run_account('acc-1')
+
+                self.assertEqual(result, {'state': 'idle'})
+                self.assertEqual(
+                    [call for call in uses.calls if call[0] == 'prepare'],
+                    expected_prepare)
+
+    def test_manual_and_schedule_share_state(self):
+        class TwoUses(FakeUses):
+            def query(self, login_id, **kwargs):
+                return {'items': [
+                    {'id': 'a' * 24, 'name': '100MB流量日包券', 'category': 'flow',
+                     'use_kind': 'flow', 'status': 'available', 'amount': '100',
+                     'unit': 'MB'},
+                    {'id': 'b' * 24, 'name': '200MB流量日包券', 'category': 'flow',
+                     'use_kind': 'flow', 'status': 'available', 'amount': '200',
+                     'unit': 'MB'},
+                ], 'has_more': False}
+
+            def prepare(self, login_id, coupon_id):
+                self.calls.append(('prepare', coupon_id))
+                if coupon_id == 'a' * 24:
+                    raise CouponUseError('结果待核实', 'RESULT_UNKNOWN')
+                return {'operation_id': 'op-b'}
+
+            def confirm(self, operation_id, sms_code=''):
+                self.calls.append(('confirm', operation_id, sms_code))
+                return {'state': 'accepted'}
+
+        uses = TwoUses()
+        storage = Storage()
+        now = datetime(2026, 12, 14, 8, 5, 0, tzinfo=SHANGHAI)
+        scheduler = CouponAutoScheduler(
+            uses, storage=storage, now=lambda: now, sleep=lambda _: None)
+        scheduler.save_settings('acc-1', {'enabled': True})
+
+        first = scheduler.run_account('acc-1', source='manual')
+        self.assertEqual(first, {'state': 'failed'})
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['unknown'], ['a' * 24])
+
+        uses.calls.clear()
+        second = scheduler.run_account('acc-1', source='schedule')
+        self.assertEqual(second, {'state': 'idle'})
+        self.assertEqual([call for call in uses.calls if call[0] == 'prepare'],
+                         [('prepare', 'b' * 24)])
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['unknown'], ['a' * 24])
+        self.assertEqual(state['flow_used_mb'], 200)
+        persisted = CouponAutoScheduler(
+            FakeUses(), storage=storage, now=lambda: now)._state('acc-1')
+        self.assertEqual(persisted['unknown'], ['a' * 24])
+        self.assertEqual(persisted['last_source'], 'schedule')

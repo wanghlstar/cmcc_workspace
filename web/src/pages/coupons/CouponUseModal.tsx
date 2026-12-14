@@ -2,6 +2,7 @@ import { Alert, Button, Collapse, Descriptions, Flex, Modal, Space, Typography }
 import type { AccountPublic } from '../../api/types';
 import { CouponCaptchaFrame } from '../../components/CouponCaptchaFrame';
 import type { CouponModalMode } from './couponConstants';
+import type { CouponProgressNotice } from './couponFlowHelpers';
 import { CouponCopyButton } from './CouponCopyButton';
 import { CouponPaymentPanel } from './CouponPaymentPanel';
 import { CouponPreparePanel } from './CouponPreparePanel';
@@ -20,6 +21,7 @@ export interface CouponUseModalProps {
   onApplyAccount: (account: AccountPublic | undefined, accountId: string) => void;
   onOrderClosed: (orderId: string) => void;
   onOrderStatusUpdated: (orderId: string, statusMessage: string) => void;
+  onProgress?: (event: CouponProgressNotice) => void;
 }
 
 export function CouponUseModal({
@@ -31,6 +33,7 @@ export function CouponUseModal({
   onApplyAccount,
   onOrderClosed,
   onOrderStatusUpdated,
+  onProgress,
 }: CouponUseModalProps) {
   const flow = useCouponUseFlow({
     mode,
@@ -40,6 +43,7 @@ export function CouponUseModal({
     onApplyAccount,
     onOrderClosed,
     onOrderStatusUpdated,
+    onProgress,
   });
 
   return (

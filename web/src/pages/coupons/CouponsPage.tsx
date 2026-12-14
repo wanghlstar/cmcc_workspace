@@ -49,6 +49,8 @@ import {
 import type { CouponViewModel } from './CouponSection';
 import { CouponUseModal } from './CouponUseModal';
 import type { CouponModalMode } from './CouponUseModal';
+import { CouponProgressConsole } from './CouponProgressConsole';
+import type { CouponProgressEvent, CouponProgressNotice } from './couponFlowHelpers';
 
 const { Paragraph, Text, Title } = Typography;
 
@@ -86,6 +88,8 @@ export function CouponsPage() {
   const [smsHook, setSmsHook] = useState<CouponSmsWebhookConfig | null>(null);
   const [smsHookError, setSmsHookError] = useState('');
   const [smsHookLoading, setSmsHookLoading] = useState(false);
+  const [progressEvents, setProgressEvents] = useState<CouponProgressEvent[]>([]);
+  const [progressTitle, setProgressTitle] = useState('卡券自动兑换进度');
 
   const [detailItem, setDetailItem] = useState<CouponItem | null>(null);
   const [modalMode, setModalMode] = useState<CouponModalMode | null>(null);
@@ -216,6 +220,11 @@ export function CouponsPage() {
     } catch {
       // Ignore secondary notice errors
     }
+  }, []);
+
+  const handleCouponProgress = useCallback((event: CouponProgressNotice) => {
+    setProgressTitle(event.title || '卡券自动兑换进度');
+    setProgressEvents((prev) => event.reset ? [event] : [...prev, event].slice(-24));
   }, []);
 
   const openSmsHook = useCallback(async () => {
@@ -941,6 +950,13 @@ export function CouponsPage() {
         onApplyAccount={applyAccount}
         onOrderClosed={handleOrderClosed}
         onOrderStatusUpdated={handleOrderStatusUpdated}
+        onProgress={handleCouponProgress}
+      />
+
+      <CouponProgressConsole
+        title={progressTitle}
+        events={progressEvents}
+        onClose={() => setProgressEvents([])}
       />
     </WorkspaceShell>
   );

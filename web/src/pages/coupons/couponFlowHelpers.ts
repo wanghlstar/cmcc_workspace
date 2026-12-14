@@ -11,6 +11,16 @@ import type { CouponModalMode } from './couponConstants';
 
 export type CouponFlowView = 'prepare' | 'payment' | 'locked';
 export type ReloginResumeStep = 'prepare' | 'payment' | 'status' | 'locked' | 'cancel';
+export type CouponProgressTone = 'info' | 'ok' | 'bad';
+export interface CouponProgressEvent {
+  id: number;
+  text: string;
+  tone?: CouponProgressTone;
+}
+export interface CouponProgressNotice extends CouponProgressEvent {
+  reset?: boolean;
+  title?: string;
+}
 
 export interface CouponPaymentData {
   amount?: string;
@@ -27,6 +37,7 @@ export interface UseCouponUseFlowParams {
   onApplyAccount: (account: AccountPublic | undefined, accountId: string) => void;
   onOrderClosed: (orderId: string) => void;
   onOrderStatusUpdated: (orderId: string, statusMessage: string) => void;
+  onProgress?: (event: CouponProgressNotice) => void;
 }
 
 export const INITIAL_FLOW = {
@@ -65,6 +76,7 @@ export interface FlowRequestConfig<T> {
   errorFallback: string;
   errorPatch?: Partial<CouponFlowState>;
   beforeCatch?: Partial<CouponFlowState>;
+  onError?: (error: unknown) => void;
 }
 
 const RETRYABLE_CONFIRM_CODES = new Set([

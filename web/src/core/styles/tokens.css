@@ -3383,3 +3383,82 @@ html[data-theme="dark"] .ws-access-native-error {
   font-size: 13px;
   color: var(--ws-muted, #64748b);
 }
+
+/* Coupon auto-redeem progress */
+.ws-coupon-console {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 1300;
+  display: flex;
+  flex-direction: column;
+  width: min(390px, calc(100vw - 32px));
+  max-height: min(58vh, 430px);
+  overflow: hidden;
+  border: 1px solid var(--ws-line, #e5ebf3);
+  border-radius: 12px;
+  background: var(--ws-paper, #fff);
+  box-shadow: 0 12px 32px rgba(23, 43, 77, 0.18);
+}
+
+.ws-coupon-console-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 8px 8px 14px;
+  border-bottom: 1px solid var(--ws-line, #e5ebf3);
+  background: var(--ws-bg, #f3f6fb);
+  color: var(--ws-ink, #172b4d);
+  font-size: 13px;
+}
+
+.ws-coupon-console-head strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-coupon-console-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0;
+  padding: 11px 14px 14px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.ws-coupon-console-body li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--ws-text, #455671);
+  font-size: 12px;
+  line-height: 1.65;
+  word-break: break-word;
+}
+
+.ws-coupon-console-dot {
+  flex: 0 0 7px;
+  width: 7px;
+  height: 7px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--ws-blue, #1764ff);
+}
+
+.ws-coupon-console-body li[data-tone="ok"] { color: var(--ws-green, #0eae79); }
+.ws-coupon-console-body li[data-tone="ok"] .ws-coupon-console-dot { background: var(--ws-green, #0eae79); }
+.ws-coupon-console-body li[data-tone="bad"] { color: var(--ws-red, #df6168); }
+.ws-coupon-console-body li[data-tone="bad"] .ws-coupon-console-dot { background: var(--ws-red, #df6168); }
+
+@media (max-width: 640px) {
+  .ws-coupon-console {
+    right: 16px;
+    bottom: max(16px, env(safe-area-inset-bottom, 0px));
+    width: calc(100vw - 32px);
+    max-height: 45vh;
+  }
+}

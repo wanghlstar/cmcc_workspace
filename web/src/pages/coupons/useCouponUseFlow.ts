@@ -36,6 +36,15 @@ export function useCouponUseFlow(params: UseCouponUseFlowParams) {
   loginIdRef.current = loginId;
   const callbacksRef = useRef(params);
   callbacksRef.current = params;
+  const progressIdRef = useRef(0);
+
+  const notifyProgress = useCallback((text: string, tone: 'info' | 'ok' | 'bad' = 'info',
+                                      options: { reset?: boolean; title?: string } = {}) => {
+    const notify = callbacksRef.current.onProgress;
+    if (!notify) return;
+    progressIdRef.current += 1;
+    notify({ ...options, id: progressIdRef.current, text, tone });
+  }, []);
 
   const openPaymentView = useCallback(
     (orderId: string, payable: boolean, extra?: Partial<CouponFlowState>) => {
@@ -96,6 +105,7 @@ export function useCouponUseFlow(params: UseCouponUseFlowParams) {
       } catch (error) {
         if (cfg.gen !== generationRef.current) return;
         if (cfg.beforeCatch) patchFlow(cfg.beforeCatch);
+        cfg.onError?.(error);
         if (handleApiRelogin(error, cfg.resume)) return;
         patchFlow({ ...cfg.errorPatch, errorMessage: helpers.errMsg(error, cfg.errorFallback) });
       } finally {
@@ -236,13 +246,18 @@ export function useCouponUseFlow(params: UseCouponUseFlowParams) {
   const handleSendSms = async () => {
     const operationId = flow.operation?.operation_id;
     if (!operationId || flow.busy || flow.submitted) return;
+    notifyProgress('正在发送短信验证码…');
     await runFlowRequest({
       gen: generationRef.current,
       resume: 'prepare',
       start: {},
       request: () => couponsApi.sendCouponUseSms(operationId),
-      onSuccess: (res) => patchFlow({ smsCode: '', smsSent: true, infoMessage: res.message }),
+      onSuccess: (res) => {
+        patchFlow({ smsCode: '', smsSent: true, infoMessage: res.message });
+        notifyProgress('验证码已发送，正在等待短信转发…');
+      },
       errorFallback: '验证码发送失败。',
+      onError: (error) => notifyProgress('验证码发送失败：' + helpers.errMsg(error, '请稍后重试。'), 'bad'),
     });
   };
 
@@ -265,12 +280,14 @@ export function useCouponUseFlow(params: UseCouponUseFlowParams) {
       };
       if (REDEMPTION_KINDS.has(operation.kind ?? '')) {
         patchFlow({ infoMessage: '正在获取官方用券校验凭据…' });
+        notifyProgress('正在获取官方风控校验凭据…');
         const verified = await couponsApi.confirmCouponUse({ ...payload, prepare_risk: true });
         if (gen !== generationRef.current) return;
         callbacksRef.current.onApplyAccount(verified.account, loginIdRef.current);
         if (verified.state !== 'risk_required' || !verified.sdk_server) {
           throw new Error('官方用券步骤未完成，请重新打开用券窗口。');
         }
+        notifyProgress('正在浏览器执行官方风控校验…');
         riskAbortRef.current?.abort();
         const riskController = new AbortController();
         riskAbortRef.current = riskController;
@@ -281,28 +298,34 @@ export function useCouponUseFlow(params: UseCouponUseFlowParams) {
         payload.risk_lid = risk.lid;
       }
 
+      notifyProgress('正在提交卡券兑换…');
       const result = await couponsApi.confirmCouponUse(payload);
       if (gen !== generationRef.current) return;
       callbacksRef.current.onApplyAccount(result.account, loginIdRef.current);
       if (result.state === 'accepted') {
+        notifyProgress('兑换成功：' + (result.message || '已完成卡券兑换。'), 'ok');
         callbacksRef.current.onSuccessToast('兑换成功', result.message || '已完成卡券兑换。');
         callbacksRef.current.onClose(true);
         return;
       }
       if (result.state === 'verification_required' && result.verification === 'captcha') {
+        notifyProgress('需要完成官方验证，完成后将自动继续。');
         patchFlow(helpers.buildVerificationPatch(result.challenge, result.message || '请完成官方验证。', { submitted: false }));
         return;
       }
       patchFlow({ captchaRequired: false, captchaChallenge: null });
       if (result.state === 'payment_required' && result.order_id) {
+        notifyProgress('已生成充值订单，等待支付。', 'ok');
         openPaymentView(result.order_id, true, { confirming: false });
         await loadPaymentInternal(result.order_id, gen, false);
         return;
       }
+      notifyProgress((result.state === 'unknown' ? '结果待核实：' : '兑换结果：') + (result.message || ''), result.state === 'unknown' ? 'bad' : 'info');
       patchFlow({ infoMessage: `${result.state === 'unknown' ? '结果待核实 · ' : ''}${result.message || ''}` });
     } catch (error) {
       if (gen !== generationRef.current) return;
       if (handleApiRelogin(error, 'prepare', () => patchFlow({ confirming: false, submitted: false }))) return;
+      notifyProgress('提交未完成：' + helpers.errMsg(error, '结果待核实。'), 'bad');
       patchFlow(helpers.buildConfirmErrorPatch(error));
     } finally {
       if (gen === generationRef.current) patchFlow({ busy: false, confirming: false });
@@ -312,6 +335,10 @@ export function useCouponUseFlow(params: UseCouponUseFlowParams) {
   const handleAutoRedeem = async () => {
     const { operation, busy, submitted, reloginResume, smsSent } = flow;
     if (!operation?.operation_id || busy || submitted || reloginResume) return;
+    notifyProgress('开始自动兑换：核对卡券与用券条件…', 'info', {
+      reset: true,
+      title: `${operation.coupon_name || '卡券'} · 自动兑换`,
+    });
     if (operation.requires_sms && !smsSent) {
       await handleSendSms();
       return;
@@ -337,6 +364,7 @@ export function useCouponUseFlow(params: UseCouponUseFlowParams) {
         const key = operationId + ':' + code;
         if (status.received && /^\d{6}$/.test(code) && autoSmsAttemptRef.current !== key) {
           autoSmsAttemptRef.current = key;
+          notifyProgress('已收到短信验证码，开始自动提交…');
           patchFlow({ smsCode: code, infoMessage: '已通过短信转发收到验证码，正在自动提交…' });
           await smsConfirmRef.current('', code);
           return;
@@ -353,7 +381,7 @@ export function useCouponUseFlow(params: UseCouponUseFlowParams) {
       window.clearTimeout(timer);
     };
   }, [flow.operation?.operation_id, flow.operation?.requires_sms, flow.smsSent,
-      flow.busy, flow.submitted, flow.confirming, flow.reloginResume, patchFlow]);
+      flow.busy, flow.submitted, flow.confirming, flow.reloginResume, patchFlow, notifyProgress]);
 
   const handleCancelOrder = async () => {
     const orderId = flow.paymentOrderId && flow.orderPayable ? flow.paymentOrderId : flow.lockedOrderId;

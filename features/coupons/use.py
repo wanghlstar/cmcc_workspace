@@ -227,11 +227,12 @@ class CouponUseManager(CouponOrdersMixin, CouponRedemptionMixin):
 
     def sms_status(self, operation_id):
         with self._operation(operation_id) as operation:
+            code = getattr(operation, 'sms_code', '')
             return {
-                'received': bool(operation.sms_code),
-                'sms_code': operation.sms_code or '',
-                'received_at': operation.sms_received_at,
-                'sender': operation.sms_sender,
+                'received': bool(code),
+                'sms_code': code or '',
+                'received_at': getattr(operation, 'sms_received_at', 0.0),
+                'sender': getattr(operation, 'sms_sender', ''),
             }
 
     def _close(self, operation, *, error=None):

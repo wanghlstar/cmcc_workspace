@@ -73,7 +73,8 @@ class CouponRedemptionMixin:
             client=http, user=user, current=current, context=context, expires=_u().time.monotonic()+600,
             lock=Lock(), kind='', row=None, rule=None, choices=[], serial='', md5='', result=None,
             captcha_required=False, verified_sms=None, sdk_bound=False, risk_user_agent='',
-            risk_token='', risk_callback_matches_c1=False, sms_sent=False, detail={}, retry_of=retry_of,
+            risk_token='', risk_callback_matches_c1=False, sms_sent=False, sms_code='', sms_received_at=0.0,
+            sms_sender='', detail={}, retry_of=retry_of,
             recharge_device=None,auto_captcha_attempted=False)
         try:
             app_cookie = self.credentials(login_id)['cookie'].split(';', 1)[0].split('=')

@@ -46,6 +46,15 @@ class CouponSmsWebhookTests(unittest.TestCase):
         self.assertEqual(self.manager.sms_status(operation.id)['sms_code'], '123456')
         self.assertNotIn('123456', str(self.manager.data))
 
+    def test_status_before_any_forward_is_empty_without_attribute_error(self):
+        operation = live_operation()
+        del operation.sms_code
+        del operation.sms_received_at
+        del operation.sms_sender
+        self.manager.operations[operation.id] = operation
+        self.assertEqual(self.manager.sms_status(operation.id),
+                         {'received': False, 'sms_code': '', 'received_at': 0.0, 'sender': ''})
+
     def test_phone_disambiguates_two_waiting_operations_and_rejects_unknown_operation(self):
         first = live_operation('op-1', '13800000001')
         second = live_operation('op-2', '13800000002')
@@ -86,6 +95,12 @@ class CouponSmsWebhookRouteTests(unittest.TestCase):
     def test_public_hook_requires_bearer_token_and_accepts_text_payload(self):
         denied = self.client.post('/api/coupons/sms-hook', json={'text': '验证码 123456'})
         self.assertEqual(denied.status_code, 401)
+        invalid = self.client.post(
+            '/api/coupons/sms-hook',
+            json={'text': '验证码 123456'},
+            headers={'Authorization': 'Bearer 中文'},
+        )
+        self.assertEqual(invalid.status_code, 401)
         missing = self.client.post(
             '/api/coupons/sms-hook',
             json={'text': '验证码 123456'},

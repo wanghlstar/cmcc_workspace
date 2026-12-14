@@ -56,7 +56,9 @@ class CouponSmsWebhook:
                 candidate = value.strip()
         if not candidate and isinstance(token, str):
             candidate = token.strip()
-        return bool(candidate) and hmac.compare_digest(candidate, self.token)
+        if not candidate:
+            return False
+        return hmac.compare_digest(candidate.encode('utf-8'), self.token.encode('utf-8'))
 
     def config(self) -> dict:
         return {'path': PATH, 'token': self.token}

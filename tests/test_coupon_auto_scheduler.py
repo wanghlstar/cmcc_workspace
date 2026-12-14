@@ -340,3 +340,31 @@ class CouponAutoRunTests(unittest.TestCase):
         self.assertEqual(notifier.texts[0][5], '2026-12-14 08:05:00')
         self.assertEqual(len(notifier.sent), 1)
         self.assertEqual(notifier.sent[0][0], scheduler.data['wecom_url'])
+
+    def test_wecom_push_failure_does_not_affect_redemption(self):
+        class FailingNotifier(FakeNotifier):
+            def send(self, url, text):
+                raise OSError('network down')
+
+        uses, notifier, storage = FakeUses(), FailingNotifier(), Storage()
+        now = datetime(2026, 12, 14, 8, 5, 0, tzinfo=SHANGHAI)
+        scheduler = CouponAutoScheduler(
+            uses, storage=storage, notifier=notifier,
+            now=lambda: now, sleep=lambda _: None,
+        )
+        scheduler.data['wecom_url'] = (
+            'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=k')
+
+        result = scheduler.run_account('acc-1')
+
+        self.assertEqual(result, {'state': 'idle'})
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['flow_used_mb'], 100)
+        self.assertEqual(state['small_count'], 1)
+        self.assertEqual(state['status'], 'idle')
+        self.assertEqual(len(state['history']), 1)
+        self.assertEqual(state['history'][0]['status'], 'success')
+        persisted = CouponAutoScheduler(
+            FakeUses(), storage=storage, now=lambda: now)._state('acc-1')
+        self.assertEqual(persisted['flow_used_mb'], 100)
+        self.assertEqual(persisted['history'][0]['status'], 'success')

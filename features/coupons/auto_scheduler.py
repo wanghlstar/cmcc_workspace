@@ -3,6 +3,7 @@ from copy import deepcopy
 from datetime import datetime
 from decimal import Decimal
 from threading import Event, RLock
+import logging
 import re
 import time
 
@@ -291,14 +292,20 @@ class CouponAutoScheduler:
         with self.lock:
             wecom_url = self.data.get('wecom_url')
         if self.notifier and wecom_url:
-            amount_text = f'{amount}MB' if amount is not None else str(item.get('amount', ''))
-            text = self.notifier.success_text(
-                tail=login_id[-4:], name=item.get('name', ''),
-                amount_text=amount_text, used_mb=state['flow_used_mb'],
-                cap_mb=settings['flow_cap_mb'],
-                at=self.now().strftime('%Y-%m-%d %H:%M:%S'),
-            )
-            self.notifier.send(wecom_url, text)
+            try:
+                amount_text = f'{amount}MB' if amount is not None else str(item.get('amount', ''))
+                text = self.notifier.success_text(
+                    tail=login_id[-4:], name=item.get('name', ''),
+                    amount_text=amount_text, used_mb=state['flow_used_mb'],
+                    cap_mb=settings['flow_cap_mb'],
+                    at=self.now().strftime('%Y-%m-%d %H:%M:%S'),
+                )
+                result = self.notifier.send(wecom_url, text)
+                if isinstance(result, dict) and result.get('ok') is False:
+                    logging.getLogger(__name__).warning(
+                        '卡券自动兑换推送失败: %s', result.get('error', ''))
+            except Exception:
+                logging.getLogger(__name__).exception('卡券自动兑换推送失败')
 
     def _record_skip(self, login_id, item, reason):
         state = self._state(login_id, reset=False)

@@ -272,6 +272,19 @@ class CouponUseManager(CouponOrdersMixin, CouponRedemptionMixin):
                     finally:
                         operation.lock.release()
 
+    def abandon(self, operation_id):
+        """Close one live operation without submitting it."""
+        if not isinstance(operation_id, str) or not operation_id:
+            return False
+        with self.lock:
+            operation = self.operations.pop(operation_id, None)
+        if operation is None:
+            return False
+        with operation.lock:
+            self._close(operation)
+            operation.expires = 0
+        return True
+
     def busy_login(self, login_id, *, discard_previews=False):
         """Keep live verification stable. A manual relogin may discard idle previews."""
         with self.lock:

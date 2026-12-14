@@ -1681,6 +1681,22 @@ process.stdout.write(JSON.stringify(captured));
             self.assertEqual(official['url'], actual[0])
             self.assertEqual(official['body'], json.dumps(actual[2], separators=(',', ':')))
 
+    def test_abandon_closes_live_operation_without_submitting(self):
+        from contextlib import nullcontext
+        from tests.test_coupon_sms_webhook import live_operation
+
+        operation = live_operation()
+        operation.context = nullcontext()
+        self.manager.operations[operation.id] = operation
+
+        self.assertTrue(self.manager.abandon(operation.id))
+
+        self.assertNotIn(operation.id, self.manager.operations)
+        self.assertIsNone(operation.context)
+        self.assertFalse(hasattr(operation, 'verdict'))
+        self.assertFalse(self.manager.abandon(operation.id))
+        self.assertEqual(self.env.final_calls, [])
+
 
 if __name__ == '__main__':
     unittest.main()

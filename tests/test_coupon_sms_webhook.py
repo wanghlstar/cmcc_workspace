@@ -115,7 +115,7 @@ class CouponSmsWebhookRouteTests(unittest.TestCase):
             json={'text': '【中国移动】验证码 123456', 'sender': '10086'},
             headers={'Authorization': 'Bearer ' + self.hook.token},
         )
-        self.assertEqual(accepted.status_code, 202)
+        self.assertEqual(accepted.status_code, 200)
         self.assertTrue(accepted.get_json()['accepted'])
         self.assertEqual(operation.sms_code, '123456')
 
@@ -132,7 +132,7 @@ class CouponSmsWebhookRouteTests(unittest.TestCase):
             json={'text': '验证码 123456', 'title': '工作台备注'},
             headers={'Authorization': 'Bearer ' + self.hook.token},
         )
-        self.assertEqual(accepted.status_code, 202)
+        self.assertEqual(accepted.status_code, 200)
         self.assertEqual(operation.sms_code, '123456')
 
         second = live_operation('op-2', '13900000099')
@@ -142,7 +142,7 @@ class CouponSmsWebhookRouteTests(unittest.TestCase):
             json={'text': '验证码 654321', 'title': '13900000099'},
             headers={'Authorization': 'Bearer ' + self.hook.token},
         )
-        self.assertEqual(accepted.status_code, 202)
+        self.assertEqual(accepted.status_code, 200)
         self.assertEqual(second.sms_code, '654321')
 
 

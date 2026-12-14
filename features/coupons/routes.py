@@ -138,7 +138,7 @@ def register_coupons(app, coordinator, *, database, credential_cache):
             )
         except CouponUseError as error:
             return jsonify(error=str(error), code=error.code), error.status
-        return jsonify(result), 202
+        return jsonify(result), 200
 
     @app.get('/api/coupons/use/sms-status')
     def coupon_use_sms_status():

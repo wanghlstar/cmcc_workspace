@@ -36,6 +36,11 @@ class CouponSmsWebhookTests(unittest.TestCase):
         self.assertEqual(extract_verification_code('动态码 654321，尾号 1234'), '654321')
         self.assertEqual(extract_verification_code('验证码 123456 / 654321'), '')
         self.assertEqual(extract_verification_code('订单 12345678 已完成'), '')
+        sms = ('【中国移动】(验证密码)055122。尊敬的客户，您好！您正在中国移动线上渠道为号码136****8927'
+               '兑换统一营销流量日包-100MB（编号：25JT206613），资费0元，本产品无合约捆绑，'
+               '不涉及违约责任，含100MB通用流量日包(除港澳台地区)，订购成功后立即生效，24小时后自动失效。'
+               '验证码有效期5分钟，若非本人操作请勿泄露。')
+        self.assertEqual(extract_verification_code(sms), '055122')
 
     def test_matches_single_waiting_operation_and_keeps_code_in_memory(self):
         operation = live_operation()

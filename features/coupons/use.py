@@ -33,6 +33,8 @@ from features.coupons.alipay import CouponAlipay
 from features.coupons.cashier_h5 import CouponCashierH5
 from workspace.accounts.login import AppLoginSession
 from workspace.accounts.storage import LoginStorageError
+
+logger = logging.getLogger(__name__)
 from features.coupons.reminders import CouponReminders
 from features.coupons.sms_webhook import extract_verification_code
 from features.coupons.recharge_device import RechargeDevices
@@ -209,11 +211,15 @@ class CouponUseManager(CouponOrdersMixin, CouponRedemptionMixin):
                 and self._phone_matches(operation.user['number'], phone)
             ]
         if not candidates:
-            states = [(operation.context is not None, operation.result is None, now < operation.expires,
-                       bool(getattr(operation, 'requires_sms', False)),
-                       bool(operation.sms_sent or operation.serial),
-                       self._phone_matches(operation.user['number'], phone))
-                      for operation in self.operations.values()]
+            states = []
+            for operation in self.operations.values():
+                try:
+                    states.append((operation.context is not None, operation.result is None,
+                                   now < operation.expires, bool(getattr(operation, 'requires_sms', False)),
+                                   bool(getattr(operation, 'sms_sent', False) or getattr(operation, 'serial', '')),
+                                   self._phone_matches((operation.user or {}).get('number', ''), phone)))
+                except Exception:
+                    states.append((False, False, False, False, False, False))
             logger.warning(
                 'coupon sms unmatched: operations=%d context=%d result=%d live=%d requires_sms=%d sent=%d phone=%d',
                 len(states), sum(state[0] for state in states), sum(not state[1] for state in states),

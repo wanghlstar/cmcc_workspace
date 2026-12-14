@@ -106,10 +106,11 @@ def register_coupons(app, coordinator, *, database, credential_cache):
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict):
             payload = request.form.to_dict() or request.args.to_dict()
+        token = payload.get('token') if isinstance(payload, dict) else ''
+        if not sms_webhook.authenticated(request.headers.get('Authorization', ''), token):
+            return jsonify(error='Webhook 鉴权失败。'), 401
         if not isinstance(payload, dict) or not payload:
             return jsonify(error='请使用 JSON 或表单提交短信内容。'), 400
-        if not sms_webhook.authenticated(request.headers.get('Authorization', ''), payload.get('token')):
-            return jsonify(error='Webhook 鉴权失败。'), 401
         content = next((payload.get(key) for key in ('content', 'text', 'message', 'body', 'sms', 'msg')
                         if isinstance(payload.get(key), str)), '')
         if not isinstance(content, str) or not content.strip() or len(content) > 4096:

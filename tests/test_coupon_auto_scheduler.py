@@ -1,4 +1,5 @@
 from datetime import datetime
+from threading import Barrier, Thread
 import unittest
 
 from features.coupons.auto import DEFAULT_SETTINGS
@@ -11,6 +12,7 @@ class CouponAutoSchedulerStoreTests(unittest.TestCase):
     def test_unconfigured_account_returns_defaults(self):
         scheduler = CouponAutoScheduler(None, storage=Storage())
         self.assertEqual(scheduler.settings('acc-1'), DEFAULT_SETTINGS)
+        self.assertNotIn('acc-1', scheduler.data['accounts'])
 
     def test_defaults_save_reload_and_daily_reset(self):
         storage = Storage()
@@ -73,11 +75,28 @@ class CouponAutoSchedulerStoreTests(unittest.TestCase):
         original = {'accounts': {'keep': {'state': {'date': '2026-12-13'}}}}
         storage.activities['coupon-auto'] = original
         scheduler = CouponAutoScheduler(None, storage=storage)
-        self.assertTrue(scheduler.load_failed)
-        self.assertTrue(scheduler.load_error)
+        self.assertEqual(scheduler.load_error, '自动兑换数据读取失败')
         with self.assertRaises(CouponAutoError):
             scheduler.save_settings('acc-1', {'enabled': True})
         self.assertEqual(storage.activities['coupon-auto'], original)
+
+    def test_malformed_loaded_data_blocks_writes(self):
+        malformed = (
+            {'accounts': []},
+            {'accounts': {'a': []}},
+            {'accounts': {'a': {'settings': []}}},
+            {'accounts': {'a': {'state': []}}},
+            {'accounts': {}, 'wecom_url': 1},
+        )
+        for data in malformed:
+            with self.subTest(data=data):
+                storage = Storage()
+                storage.activities['coupon-auto'] = data
+                scheduler = CouponAutoScheduler(None, storage=storage)
+                self.assertTrue(scheduler.load_error)
+                with self.assertRaises(CouponAutoError):
+                    scheduler.save_settings('acc-1', {'enabled': True})
+                self.assertEqual(storage.activities['coupon-auto'], data)
 
     def test_interrupted_run_is_moved_to_unknown(self):
         storage = Storage()
@@ -88,6 +107,77 @@ class CouponAutoSchedulerStoreTests(unittest.TestCase):
         self.assertEqual(state['unknown'], ['old', 'c1'])
         self.assertEqual(state['in_flight'], '')
         self.assertEqual(state['status'], 'interrupted')
+        self.assertEqual(scheduler.settings('acc-1'), DEFAULT_SETTINGS)
+        scheduler.save_settings('acc-1', {'enabled': True})
+        reloaded = CouponAutoScheduler(None, storage=storage)
+        reloaded_state = reloaded.data['accounts']['acc-1']['state']
+        self.assertEqual(reloaded_state['unknown'], ['old', 'c1'])
+        self.assertEqual(reloaded_state['in_flight'], '')
+        self.assertEqual(reloaded_state['status'], 'interrupted')
+        self.assertTrue(reloaded.settings('acc-1')['enabled'])
+
+    def test_saves_for_different_accounts_are_isolated(self):
+        storage = Storage()
+        scheduler = CouponAutoScheduler(None, storage=storage)
+        scheduler.save_settings('a', {'flow_cap_mb': 512})
+        scheduler.save_settings('b', {'flow_cap_mb': 1024, 'enabled': True})
+        reloaded = CouponAutoScheduler(None, storage=storage)
+        self.assertEqual(reloaded.settings('a')['flow_cap_mb'], 512)
+        self.assertFalse(reloaded.settings('a')['enabled'])
+        self.assertEqual(reloaded.settings('b')['flow_cap_mb'], 1024)
+        self.assertTrue(reloaded.settings('b')['enabled'])
+
+    def test_concurrent_saves_to_different_accounts_both_persist(self):
+        storage = Storage()
+        scheduler = CouponAutoScheduler(None, storage=storage)
+        barrier = Barrier(2)
+        errors = []
+
+        def save(login_id, cap):
+            try:
+                barrier.wait(timeout=5)
+                scheduler.save_settings(login_id, {'enabled': True, 'flow_cap_mb': cap})
+            except BaseException as error:
+                errors.append(error)
+
+        threads = [
+            Thread(target=save, args=('a', 512)),
+            Thread(target=save, args=('b', 1024)),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=5)
+        self.assertEqual(errors, [])
+        reloaded = CouponAutoScheduler(None, storage=storage)
+        self.assertTrue(reloaded.settings('a')['enabled'])
+        self.assertEqual(reloaded.settings('a')['flow_cap_mb'], 512)
+        self.assertTrue(reloaded.settings('b')['enabled'])
+        self.assertEqual(reloaded.settings('b')['flow_cap_mb'], 1024)
+
+    def test_fee_amount_is_normalized_and_must_be_positive(self):
+        scheduler = CouponAutoScheduler(None, storage=Storage())
+        for amount in ('0', '0.0', '0.00'):
+            with self.subTest(amount=amount):
+                with self.assertRaises(CouponAutoError):
+                    scheduler.save_settings('acc-1', {'fee_amount': amount})
+        self.assertEqual(
+            scheduler.save_settings('acc-1', {'fee_amount': '1.5'})['fee_amount'], '1.5')
+        self.assertEqual(
+            scheduler.save_settings('acc-1', {'fee_amount': 2})['fee_amount'], '2')
+        self.assertEqual(
+            scheduler.save_settings('acc-1', {'fee_amount': ' 2.00 '})['fee_amount'], '2.00')
+
+    def test_invalid_login_id_is_rejected(self):
+        scheduler = CouponAutoScheduler(None, storage=Storage())
+        for login_id in (None, '', '   ', 123):
+            with self.subTest(login_id=login_id):
+                with self.assertRaises(CouponAutoError):
+                    scheduler.settings(login_id)
+                with self.assertRaises(CouponAutoError):
+                    scheduler.save_settings(login_id, {'enabled': True})
+                with self.assertRaises(CouponAutoError):
+                    scheduler._state(login_id)
 
     def test_numeric_boundaries_are_enforced(self):
         scheduler = CouponAutoScheduler(None, storage=Storage())

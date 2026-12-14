@@ -31,3 +31,4 @@ android/local.properties
 android/**/build/
 recharge/member_benefits_runtime/.cache/
 cmcc-panel
+.worktrees/

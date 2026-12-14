@@ -46,6 +46,7 @@ class CouponAutoScheduler:
         self.lock, self.quit = RLock(), Event()
         self.thread = None
         self.current, self.queue, self.load_error = None, [], ''
+        self.load_failed = False
         self.data = {'accounts': {}, 'wecom_url': ''}
         if storage is not None:
             try:
@@ -54,7 +55,8 @@ class CouponAutoScheduler:
                     raise ValueError('自动兑换数据格式无效')
                 self.data.update(loaded or {})
             except Exception as error:
-                self.load_error = str(error)
+                self.load_failed = True
+                self.load_error = str(error) or '自动兑换数据读取失败'
         self._recover_interrupted()
 
     def _recover_interrupted(self):
@@ -65,8 +67,8 @@ class CouponAutoScheduler:
                 state['in_flight'] = ''
                 state['status'] = 'interrupted'
 
-    def _record(self, login_id):
-        return self.data['accounts'].setdefault(login_id, {
+    def _record(self, login_id, data=None):
+        return (self.data if data is None else data)['accounts'].setdefault(login_id, {
             'settings': deepcopy(DEFAULT_SETTINGS), 'state': deepcopy(STATE_DEFAULTS),
         })
 
@@ -76,12 +78,15 @@ class CouponAutoScheduler:
     def save_settings(self, login_id, patch):
         if not isinstance(patch, dict):
             raise CouponAutoError('设置格式无效')
-        settings = self.settings(login_id)
+        data = deepcopy(self.data)
+        record = self._record(login_id, data)
+        settings = {**DEFAULT_SETTINGS, **record['settings']}
         allowed = set(DEFAULT_SETTINGS)
         settings.update({key: value for key, value in patch.items() if key in allowed})
         _validate_settings(settings)
-        self._record(login_id)['settings'] = settings
-        self._save()
+        record['settings'] = settings
+        self._save(data)
+        self.data = data
         return settings
 
     def _state(self, login_id, *, reset=True):
@@ -91,8 +96,8 @@ class CouponAutoScheduler:
             state.update(date=today, flow_used_mb=0, small_count=0, large_count=0)
         return state
 
-    def _save(self):
-        if self.load_error:
+    def _save(self, data=None):
+        if self.load_failed:
             raise CouponAutoError(self.load_error)
         if self.storage is not None:
-            self.storage.save_activity_data(SCOPE, deepcopy(self.data))
+            self.storage.save_activity_data(SCOPE, deepcopy(self.data if data is None else data))

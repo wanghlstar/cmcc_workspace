@@ -65,6 +65,66 @@ class CouponAutoSchedulerStoreTests(unittest.TestCase):
             scheduler.save_settings('acc-1', {'enabled': True})
         self.assertEqual(storage.activities['coupon-auto'], original)
 
+    def test_empty_load_error_still_blocks_overwrite(self):
+        class Broken(Storage):
+            def load_activity_data(self, scope):
+                raise RuntimeError()
+        storage = Broken()
+        original = {'accounts': {'keep': {'state': {'date': '2026-12-13'}}}}
+        storage.activities['coupon-auto'] = original
+        scheduler = CouponAutoScheduler(None, storage=storage)
+        self.assertTrue(scheduler.load_failed)
+        self.assertTrue(scheduler.load_error)
+        with self.assertRaises(CouponAutoError):
+            scheduler.save_settings('acc-1', {'enabled': True})
+        self.assertEqual(storage.activities['coupon-auto'], original)
+
+    def test_interrupted_run_is_moved_to_unknown(self):
+        storage = Storage()
+        storage.activities['coupon-auto'] = {'accounts': {'acc-1': {'state': {
+            'in_flight': 'c1', 'unknown': ['old'], 'status': 'running'}}}}
+        scheduler = CouponAutoScheduler(None, storage=storage)
+        state = scheduler.data['accounts']['acc-1']['state']
+        self.assertEqual(state['unknown'], ['old', 'c1'])
+        self.assertEqual(state['in_flight'], '')
+        self.assertEqual(state['status'], 'interrupted')
+
+    def test_numeric_boundaries_are_enforced(self):
+        scheduler = CouponAutoScheduler(None, storage=Storage())
+        for patch in (
+            {'flow_cap_mb': 0},
+            {'flow_cap_mb': 10241},
+            {'small_limit': 21},
+            {'large_limit': 21},
+            {'sms_timeout_seconds': 29},
+            {'sms_timeout_seconds': 901},
+        ):
+            with self.subTest(patch=patch):
+                with self.assertRaises(CouponAutoError):
+                    scheduler.save_settings('acc-1', patch)
+
+    def test_valid_numeric_boundaries_are_accepted(self):
+        scheduler = CouponAutoScheduler(None, storage=Storage())
+        for patch in (
+            {'flow_cap_mb': 1, 'small_max_mb': 1, 'small_limit': 0,
+             'large_limit': 0, 'sms_timeout_seconds': 30},
+            {'flow_cap_mb': 10240, 'small_max_mb': 10240, 'small_limit': 20,
+             'large_limit': 20, 'sms_timeout_seconds': 900},
+        ):
+            with self.subTest(patch=patch):
+                saved = scheduler.save_settings('acc-1', patch)
+                for key, value in patch.items():
+                    self.assertEqual(saved[key], value)
+
+    def test_save_failure_does_not_mutate_memory(self):
+        class Failing(Storage):
+            def save_activity_data(self, scope, data):
+                raise OSError('write failed')
+        scheduler = CouponAutoScheduler(None, storage=Failing())
+        with self.assertRaises(OSError):
+            scheduler.save_settings('acc-1', {'enabled': True})
+        self.assertNotIn('acc-1', scheduler.data['accounts'])
+
     def test_invalid_settings_are_rejected(self):
         scheduler = CouponAutoScheduler(None, storage=Storage())
         for patch in (

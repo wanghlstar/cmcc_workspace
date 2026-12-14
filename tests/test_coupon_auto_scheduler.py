@@ -3,7 +3,9 @@ from threading import Barrier, Thread
 import unittest
 
 from features.coupons.auto import DEFAULT_SETTINGS
-from features.coupons.auto_scheduler import CouponAutoError, CouponAutoScheduler
+from features.coupons.auto_scheduler import (
+    STATE_DEFAULTS, CouponAutoError, CouponAutoScheduler,
+)
 from recharge.cmcc import SHANGHAI
 from tests.test_coupon_reminders import Storage
 
@@ -27,6 +29,27 @@ class CouponAutoSchedulerStoreTests(unittest.TestCase):
         now[0] = datetime(2026, 12, 15, 8, 0, tzinfo=SHANGHAI)
         self.assertEqual(reloaded._state('acc-1')['flow_used_mb'], 0)
         self.assertEqual(reloaded._state('acc-1')['small_count'], 0)
+
+    def test_partial_state_is_normalized(self):
+        storage = Storage()
+        storage.activities['coupon-auto'] = {'accounts': {'a': {'state': {}}}}
+        scheduler = CouponAutoScheduler(None, storage=storage)
+        state = scheduler._state('a')
+        for key in STATE_DEFAULTS:
+            self.assertIn(key, state)
+        for key in ('history', 'unknown', 'in_flight', 'status', 'message',
+                    'last_run_at', 'last_source'):
+            self.assertEqual(state[key], STATE_DEFAULTS[key])
+
+    def test_state_handle_survives_settings_save(self):
+        storage = Storage()
+        scheduler = CouponAutoScheduler(None, storage=storage)
+        state = scheduler._state('a')
+        scheduler.save_settings('b', {'enabled': True})
+        state['flow_used_mb'] = 500
+        scheduler._save()
+        reloaded = CouponAutoScheduler(None, storage=storage)
+        self.assertEqual(reloaded._state('a')['flow_used_mb'], 500)
 
     def test_daily_reset_preserves_history_and_unknown(self):
         storage = Storage()

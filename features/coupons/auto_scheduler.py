@@ -117,13 +117,15 @@ class CouponAutoScheduler:
             _validate_settings(settings)
             record['settings'] = settings
             self._save(data)
-            self.data = data
+            self._record(login_id)['settings'] = settings
         return settings
 
     def _state(self, login_id, *, reset=True):
         _validate_login_id(login_id)
         with self.lock:
             state = self._record(login_id)['state']
+            for key, value in STATE_DEFAULTS.items():
+                state.setdefault(key, deepcopy(value))
             today = self.now().strftime('%Y-%m-%d')
             if reset and state.get('date') != today:
                 state.update(date=today, flow_used_mb=0, small_count=0, large_count=0)

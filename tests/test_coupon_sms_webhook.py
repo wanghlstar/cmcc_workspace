@@ -41,6 +41,8 @@ class CouponSmsWebhookTests(unittest.TestCase):
                '不涉及违约责任，含100MB通用流量日包(除港澳台地区)，订购成功后立即生效，24小时后自动失效。'
                '验证码有效期5分钟，若非本人操作请勿泄露。')
         self.assertEqual(extract_verification_code(sms), '055122')
+        self.assertEqual(extract_verification_code('编号 25JT206613，密码 055122'), '055122')
+        self.assertEqual(extract_verification_code('编号 ABC123456XYZ，密码 055122'), '055122')
 
     def test_matches_single_waiting_operation_and_keeps_code_in_memory(self):
         operation = live_operation()

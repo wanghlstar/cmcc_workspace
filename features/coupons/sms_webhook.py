@@ -11,17 +11,28 @@ from workspace.accounts.storage import LoginStorageError
 SCOPE = 'coupon-sms-webhook'
 PATH = '/api/coupons/sms-hook'
 _STRONG_CODE_RE = re.compile(
-    r'(?:验证码|验证密码|短信密码|校验码|动态码|动态密码|确认码|code)[^\d]{0,20}(\d{4,8})',
+    r'(?:验证码|校验码|动态码|动态密码|确认码|code)[^\d]{0,20}(\d{4,8})',
     re.IGNORECASE,
 )
 _SIX_DIGIT_RE = re.compile(r'(?<!\d)(\d{6})(?!\d)')
 _SENTENCE_END_RE = re.compile(r'[。！？!?\n；;]')
 
 
+def _standalone_six_digits(text):
+    codes = set()
+    for match in _SIX_DIGIT_RE.finditer(text):
+        before = text[match.start() - 1] if match.start() else ''
+        after = text[match.end()] if match.end() < len(text) else ''
+        if any(char.isascii() and char.isalpha() for char in (before, after)):
+            continue
+        codes.add(match.group(1))
+    return codes
+
+
 def extract_verification_code(content) -> str:
-    """Return one unambiguous six-digit code, or an empty string."""
+    """Return one unambiguous six-digit code, ignoring codes embedded in identifiers."""
     text = str(content or '')
-    six_digits = set(_SIX_DIGIT_RE.findall(text))
+    six_digits = _standalone_six_digits(text)
     strong_matches = [match for match in _STRONG_CODE_RE.finditer(text) if len(match.group(1)) == 6]
     strong = {match.group(1) for match in strong_matches}
     if len(strong) == 1:

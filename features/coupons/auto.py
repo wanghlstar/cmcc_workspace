@@ -1,4 +1,11 @@
+"""Pure selection rules for coupon auto-redemption.
+
+``flow_amount_mb`` treats a missing amount as unknown and returns ``None`` so
+the coupon is skipped; a non-empty but unparsable amount may fall back to the
+coupon name (e.g. ``"100MB"``) to recover its size.
+"""
 from decimal import Decimal, InvalidOperation
+import math
 import re
 
 DEFAULT_SETTINGS = {
@@ -33,15 +40,21 @@ def flow_amount_mb(item):
         value *= 1024
     elif unit not in ('MB', 'M'):
         return None
-    return int(value)
+    return math.ceil(value)
 
 
 def _expiry(item):
+    # Missing expiry sorts last ('9999' > any ISO date) so a coupon with a
+    # known expiry is always considered first.
     return str(item.get('expires_at') or '9999')
 
 
 def pick_flow_coupon(items, settings, state, excluded=None):
     excluded = excluded or set()
+    small_max_mb = int(settings['small_max_mb'])
+    flow_cap_mb = int(settings['flow_cap_mb'])
+    small_limit = int(settings['small_limit'])
+    large_limit = int(settings['large_limit'])
     rows = []
     for item in items:
         if item.get('id') in excluded or item.get('status') != 'available':
@@ -53,19 +66,22 @@ def pick_flow_coupon(items, settings, state, excluded=None):
             rows.append((_expiry(item), amount, item))
     rows.sort(key=lambda row: (row[0], row[1]))
     for _, amount, item in rows:
-        small = amount <= int(settings['small_max_mb'])
-        if state['flow_used_mb'] + amount > int(settings['flow_cap_mb']):
+        small = amount <= small_max_mb
+        if state['flow_used_mb'] + amount > flow_cap_mb:
             continue
-        if small and state['small_count'] >= int(settings['small_limit']):
+        if small and state['small_count'] >= small_limit:
             continue
-        if not small and state['large_count'] >= int(settings['large_limit']):
+        if not small and state['large_count'] >= large_limit:
             continue
         return item
     return None
 
 
 def fee_coupons(items, target):
-    target = Decimal(str(target))
+    try:
+        target = Decimal(str(target))
+    except InvalidOperation:
+        return []
     rows = [
         item for item in items
         if item.get('status') == 'available'

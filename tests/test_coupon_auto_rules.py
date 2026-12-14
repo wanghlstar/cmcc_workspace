@@ -30,6 +30,12 @@ class CouponAutoRulesTests(unittest.TestCase):
         self.assertEqual(flow_amount_mb(item(amount='1.5', unit='GB')), 1536)
         self.assertIsNone(flow_amount_mb(item(amount='', unit='')))
 
+    def test_flow_amount_falls_back_to_name_for_non_numeric_amount(self):
+        self.assertEqual(flow_amount_mb(item(amount='100MB', unit='')), 100)
+
+    def test_flow_amount_rounds_up_to_at_least_one_mb(self):
+        self.assertEqual(flow_amount_mb(item(amount='0.5', unit='MB')), 1)
+
     def test_flow_order_is_expiry_then_smallest(self):
         items = [
             item(id='b' * 24, amount='200', expires_at='2026-12-21T10:00:00+08:00'),
@@ -49,6 +55,26 @@ class CouponAutoRulesTests(unittest.TestCase):
         state = {'flow_used_mb': 800, 'small_count': 2, 'large_count': 0}
         self.assertEqual(pick_flow_coupon(items, DEFAULT_SETTINGS, state)['id'], 'a' * 24)
 
+    def test_rights_use_kind_participates(self):
+        items = [item(id='a' * 24, use_kind='rights', amount='100')]
+        state = {'flow_used_mb': 0, 'small_count': 0, 'large_count': 0}
+        self.assertEqual(pick_flow_coupon(items, DEFAULT_SETTINGS, state)['id'], 'a' * 24)
+
+    def test_excluded_and_non_available_flow_are_skipped(self):
+        items = [
+            item(id='a' * 24, amount='100'),
+            item(id='b' * 24, amount='100', status='used'),
+            item(id='c' * 24, amount='100'),
+        ]
+        state = {'flow_used_mb': 0, 'small_count': 0, 'large_count': 0}
+        picked = pick_flow_coupon(items, DEFAULT_SETTINGS, state, excluded={'a' * 24})
+        self.assertEqual(picked['id'], 'c' * 24)
+
+    def test_large_limit_exhaustion_returns_none(self):
+        items = [item(id='a' * 24, amount='200')]
+        state = {'flow_used_mb': 0, 'small_count': 0, 'large_count': 1}
+        self.assertIsNone(pick_flow_coupon(items, DEFAULT_SETTINGS, state))
+
     def test_fee_only_matches_exact_exchange_face_value(self):
         items = [
             item(id='a' * 24, category='fee', use_kind='exchange', amount='2', unit='元'),
@@ -56,3 +82,24 @@ class CouponAutoRulesTests(unittest.TestCase):
             item(id='c' * 24, category='fee', use_kind='recharge', amount='2', unit='元'),
         ]
         self.assertEqual([row['id'] for row in fee_coupons(items, Decimal('2'))], ['a' * 24])
+
+    def test_fee_blank_target_returns_empty(self):
+        items = [
+            item(id='a' * 24, category='fee', use_kind='exchange', amount='2', unit='元'),
+        ]
+        self.assertEqual(fee_coupons(items, ''), [])
+
+    def test_fee_order_is_by_expiry(self):
+        items = [
+            item(id='b' * 24, category='fee', use_kind='exchange', amount='2', unit='元',
+                 expires_at='2026-12-25T10:00:00+08:00'),
+            item(id='a' * 24, category='fee', use_kind='exchange', amount='2', unit='元',
+                 expires_at='2026-12-20T10:00:00+08:00'),
+        ]
+        self.assertEqual([row['id'] for row in fee_coupons(items, '2')], ['a' * 24, 'b' * 24])
+
+    def test_fee_decimal_equality_ignores_trailing_zeros(self):
+        items = [
+            item(id='a' * 24, category='fee', use_kind='exchange', amount='2.00', unit='元'),
+        ]
+        self.assertEqual([row['id'] for row in fee_coupons(items, '2')], ['a' * 24])

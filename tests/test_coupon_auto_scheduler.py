@@ -256,3 +256,87 @@ class CouponAutoSchedulerStoreTests(unittest.TestCase):
         self.assertTrue(saved['enabled'])
         self.assertNotIn('hacked', saved)
         self.assertNotIn('hacked', scheduler.settings('acc-1'))
+
+
+class FakeUses:
+    def __init__(self):
+        self.calls = []
+        self.sms = []
+        self.abandoned = []
+
+    def busy_login(self, login_id):
+        return False
+
+    def query(self, login_id, *, state='available', page=1, sort='default'):
+        return {'items': [
+            {'id': 'a' * 24, 'name': '100MB流量日包券', 'category': 'flow',
+             'use_kind': 'flow', 'status': 'available', 'amount': '100', 'unit': 'MB',
+             'expires_at': '2026-12-20T10:00:00+08:00'},
+        ], 'has_more': False}
+
+    def prepare(self, login_id, coupon_id):
+        self.calls.append(('prepare', coupon_id))
+        return {'operation_id': 'op-1', 'requires_sms': True,
+                'coupon_name': '100MB流量日包券'}
+
+    def sms_status(self, operation_id):
+        self.sms.append(operation_id)
+        return {'received': len(self.sms) >= 2,
+                'sms_code': '123456' if len(self.sms) >= 2 else ''}
+
+    def abandon(self, operation_id):
+        self.abandoned.append(operation_id)
+        return True
+
+    def confirm(self, operation_id, sms_code=''):
+        self.calls.append(('confirm', operation_id, sms_code))
+        return {'state': 'accepted', 'message': '兑换成功'}
+
+
+class FakeNotifier:
+    def __init__(self):
+        self.texts = []
+        self.sent = []
+
+    def success_text(self, *, tail, name, amount_text, used_mb, cap_mb, at):
+        self.texts.append((tail, name, amount_text, used_mb, cap_mb, at))
+        return f'OK {tail} {name}'
+
+    def send(self, url, text):
+        self.sent.append((url, text))
+        return {'ok': True}
+
+
+class CouponAutoRunTests(unittest.TestCase):
+    def test_runs_one_coupon_waits_for_sms_and_notifies(self):
+        uses, notifier = FakeUses(), FakeNotifier()
+        now = datetime(2026, 12, 14, 8, 5, 0, tzinfo=SHANGHAI)
+        scheduler = CouponAutoScheduler(
+            uses, storage=Storage(), notifier=notifier,
+            now=lambda: now, sleep=lambda _: None,
+        )
+        scheduler.data['wecom_url'] = (
+            'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=k')
+
+        result = scheduler.run_account('acc-1')
+
+        self.assertEqual(result, {'state': 'idle'})
+        self.assertEqual(uses.calls, [
+            ('prepare', 'a' * 24),
+            ('confirm', 'op-1', '123456'),
+        ])
+        self.assertEqual(uses.sms, ['op-1', 'op-1'])
+        self.assertEqual(uses.abandoned, [])
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['flow_used_mb'], 100)
+        self.assertEqual(state['small_count'], 1)
+        self.assertEqual(len(state['history']), 1)
+        self.assertEqual(state['history'][0]['status'], 'success')
+        self.assertEqual(state['history'][0]['name'], '100MB流量日包券')
+        self.assertEqual(len(notifier.texts), 1)
+        self.assertEqual(notifier.texts[0][0], 'acc-1'[-4:])
+        self.assertEqual(notifier.texts[0][3], 100)
+        self.assertEqual(notifier.texts[0][4], 1024)
+        self.assertEqual(notifier.texts[0][5], '2026-12-14 08:05:00')
+        self.assertEqual(len(notifier.sent), 1)
+        self.assertEqual(notifier.sent[0][0], scheduler.data['wecom_url'])

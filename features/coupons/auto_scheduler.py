@@ -4,11 +4,19 @@ from datetime import datetime
 from decimal import Decimal
 from threading import Event, RLock
 import re
+import time
 
-from features.coupons.auto import DEFAULT_SETTINGS
+from features.coupons._common import CouponUseError
+from features.coupons.auto import (
+    DEFAULT_SETTINGS, fee_coupons, flow_amount_mb, pick_flow_coupon,
+)
 from recharge.cmcc import SHANGHAI
 
 SCOPE = 'coupon-auto'
+SKIP_ERROR_CODES = frozenset((
+    'TYPE_UNSUPPORTED', 'CHANNEL_UNSUPPORTED', 'VERIFICATION_REQUIRED',
+    'RULE_MISSING', 'SMS_NOT_REQUIRED',
+))
 STATE_DEFAULTS = {
     'date': '', 'flow_used_mb': 0, 'small_count': 0, 'large_count': 0,
     'last_run_at': None, 'last_source': '', 'status': 'idle', 'message': '',
@@ -47,9 +55,10 @@ def _validate_settings(settings):
 
 
 class CouponAutoScheduler:
-    def __init__(self, coupon_uses, *, storage=None, notifier=None, now=None):
+    def __init__(self, coupon_uses, *, storage=None, notifier=None, now=None, sleep=None):
         self.coupon_uses, self.storage, self.notifier = coupon_uses, storage, notifier
         self.now = now or (lambda: datetime.now(SHANGHAI))
+        self.sleep = sleep if sleep is not None else time.sleep
         self.lock, self.quit = RLock(), Event()
         self.thread = None
         self.current, self.queue, self.load_error = None, [], ''
@@ -137,3 +146,170 @@ class CouponAutoScheduler:
                 raise CouponAutoError(self.load_error)
             if self.storage is not None:
                 self.storage.save_activity_data(SCOPE, deepcopy(self.data if data is None else data))
+
+    def run_account(self, login_id, source='manual'):
+        with self.lock:
+            if self.current is not None:
+                return {'state': 'busy'}
+            self.current = login_id
+        try:
+            settings = self.settings(login_id)
+            if source == 'schedule' and not settings['enabled']:
+                return {'state': 'disabled'}
+            if self.coupon_uses.busy_login(login_id):
+                return {'state': 'busy', 'message': '账号正在其他用券流程中'}
+            state = self._state(login_id)
+            state['last_run_at'] = self.now().isoformat()
+            state['last_source'] = source
+            state['status'] = 'running'
+            self._save()
+            items = self._query_all(login_id)
+            stopped = False
+            attempted = set()
+            while not stopped:
+                item = pick_flow_coupon(
+                    items, settings, state, attempted | set(state['unknown']))
+                if item is None:
+                    break
+                attempted.add(item['id'])
+                outcome = self._process_coupon(login_id, item)
+                if outcome == 'success':
+                    amount = flow_amount_mb(item)
+                    state['flow_used_mb'] += amount
+                    if amount <= settings['small_max_mb']:
+                        state['small_count'] += 1
+                    else:
+                        state['large_count'] += 1
+                    self._record_success(login_id, item, amount)
+                elif outcome == 'skip':
+                    self._record_skip(login_id, item, '需人工处理')
+                else:
+                    stopped = True
+            if not stopped and settings['fee_amount']:
+                for item in fee_coupons(items, settings['fee_amount']):
+                    if item['id'] in state['unknown']:
+                        continue
+                    outcome = self._process_coupon(login_id, item)
+                    if outcome == 'success':
+                        self._record_success(login_id, item, None)
+                    elif outcome == 'skip':
+                        self._record_skip(login_id, item, '需人工处理')
+                    else:
+                        stopped = True
+                        break
+            state['status'] = 'failed' if stopped else 'idle'
+            return {'state': state['status']}
+        finally:
+            with self.lock:
+                self.current = None
+            self._save()
+
+    def _query_all(self, login_id):
+        items = []
+        for page in range(1, 1001):
+            result = self.coupon_uses.query(
+                login_id, state='available', page=page, sort='default')
+            items.extend(result.get('items', []))
+            if not result.get('has_more'):
+                break
+        return items
+
+    def _process_coupon(self, login_id, item):
+        state = self._state(login_id, reset=False)
+        state['in_flight'] = item['id']
+        operation_id = None
+        try:
+            try:
+                prepared = self.coupon_uses.prepare(login_id, item['id'])
+            except CouponUseError as error:
+                if error.code in SKIP_ERROR_CODES:
+                    return 'skip'
+                self._stop(login_id, item, str(error))
+                return 'stop'
+            operation_id = prepared.get('operation_id')
+            if not operation_id:
+                if prepared.get('state') == 'accepted':
+                    return 'skip'
+                self._stop(login_id, item, prepared.get('message', ''))
+                return 'stop'
+            if prepared.get('state') in ('risk_required', 'verification_required'):
+                self.coupon_uses.abandon(operation_id)
+                return 'skip'
+            try:
+                result = prepared
+                if prepared.get('requires_sms'):
+                    code = self._wait_for_sms(
+                        operation_id, self.settings(login_id)['sms_timeout_seconds'])
+                    if code is None:
+                        self.coupon_uses.abandon(operation_id)
+                        self._stop(login_id, item, '等待短信超时')
+                        return 'stop'
+                    result = self.coupon_uses.confirm(operation_id, sms_code=code)
+                else:
+                    result = self.coupon_uses.confirm(operation_id)
+            except CouponUseError as error:
+                if error.code in SKIP_ERROR_CODES:
+                    self.coupon_uses.abandon(operation_id)
+                    return 'skip'
+                self._stop(login_id, item, str(error))
+                return 'stop'
+            state_value = result.get('state')
+            if state_value == 'accepted':
+                return 'success'
+            if state_value in ('risk_required', 'verification_required'):
+                self.coupon_uses.abandon(operation_id)
+                return 'skip'
+            if state_value in ('unknown', 'unconfirmed'):
+                state.setdefault('unknown', []).append(item['id'])
+                self._stop(login_id, item, result.get('message', ''))
+                return 'stop'
+            self._stop(login_id, item, result.get('message', ''))
+            return 'stop'
+        finally:
+            state['in_flight'] = ''
+            self._save()
+
+    def _wait_for_sms(self, operation_id, timeout):
+        deadline = time.monotonic() + timeout
+        while True:
+            result = self.coupon_uses.sms_status(operation_id)
+            if result.get('received'):
+                return result.get('sms_code', '')
+            if time.monotonic() >= deadline:
+                return None
+            self.sleep(1)
+
+    def _record_success(self, login_id, item, amount):
+        settings = self.settings(login_id)
+        state = self._state(login_id, reset=False)
+        state.setdefault('history', []).append({
+            'coupon_id': item['id'], 'name': item.get('name', ''),
+            'amount': amount, 'status': 'success',
+            'at': self.now().isoformat(),
+        })
+        self._save()
+        with self.lock:
+            wecom_url = self.data.get('wecom_url')
+        if self.notifier and wecom_url:
+            amount_text = f'{amount}MB' if amount is not None else str(item.get('amount', ''))
+            text = self.notifier.success_text(
+                tail=login_id[-4:], name=item.get('name', ''),
+                amount_text=amount_text, used_mb=state['flow_used_mb'],
+                cap_mb=settings['flow_cap_mb'],
+                at=self.now().strftime('%Y-%m-%d %H:%M:%S'),
+            )
+            self.notifier.send(wecom_url, text)
+
+    def _record_skip(self, login_id, item, reason):
+        state = self._state(login_id, reset=False)
+        state.setdefault('history', []).append({
+            'coupon_id': item['id'], 'name': item.get('name', ''),
+            'status': 'skipped', 'reason': reason, 'at': self.now().isoformat(),
+        })
+        self._save()
+
+    def _stop(self, login_id, item, message):
+        state = self._state(login_id, reset=False)
+        state['status'] = 'failed'
+        state['message'] = message
+        self._save()

@@ -740,6 +740,93 @@ class CouponAutoRunTests(unittest.TestCase):
         self.assertEqual(uses.calls, [])
 
 class CouponAutoHardeningTests(unittest.TestCase):
+    def test_in_flight_is_persisted_before_prepare_and_cleared_after(self):
+        storage = Storage()
+        observed = []
+
+        class ObservingUses(FakeUses):
+            def prepare(self, login_id, coupon_id):
+                self.calls.append(('prepare', coupon_id))
+                observed.append(storage.activities.get('coupon-auto'))
+                return {'operation_id': 'op-1'}
+
+            def confirm(self, operation_id, sms_code=''):
+                self.calls.append(('confirm', operation_id, sms_code))
+                return {'state': 'accepted'}
+
+        scheduler = CouponAutoScheduler(
+            ObservingUses(), storage=storage,
+            now=lambda: datetime(2026, 12, 14, 8, 5, tzinfo=SHANGHAI),
+            sleep=lambda _seconds: None)
+
+        result = scheduler.run_account('acc-1')
+
+        self.assertEqual(result, {'state': 'idle'})
+        self.assertEqual(
+            observed[0]['accounts']['acc-1']['state']['in_flight'], 'a' * 24)
+        self.assertEqual(scheduler._state('acc-1')['in_flight'], '')
+        reloaded = CouponAutoScheduler(FakeUses(), storage=storage)
+        self.assertEqual(reloaded._state('acc-1')['in_flight'], '')
+
+    def test_shutdown_during_confirm_persists_accepted_outcome(self):
+        storage = Storage()
+        holder = {}
+
+        class QuitOnConfirmUses(FakeUses):
+            def prepare(self, login_id, coupon_id):
+                self.calls.append(('prepare', coupon_id))
+                return {'operation_id': 'op-1'}
+
+            def confirm(self, operation_id, sms_code=''):
+                self.calls.append(('confirm', operation_id, sms_code))
+                holder['scheduler'].quit.set()
+                return {'state': 'accepted', 'message': '兑换成功'}
+
+        now = datetime(2026, 12, 14, 8, 5, tzinfo=SHANGHAI)
+        scheduler = CouponAutoScheduler(
+            QuitOnConfirmUses(), storage=storage, now=lambda: now,
+            sleep=lambda _seconds: None)
+        holder['scheduler'] = scheduler
+
+        result = scheduler.run_account('acc-1')
+
+        self.assertEqual(result, {'state': 'stopped'})
+        reloaded = CouponAutoScheduler(FakeUses(), storage=storage, now=lambda: now)
+        state = reloaded._state('acc-1')
+        self.assertEqual(state['flow_used_mb'], 100)
+        self.assertEqual(state['small_count'], 1)
+        self.assertEqual([row['status'] for row in state['history']], ['success'])
+        self.assertEqual(state['in_flight'], '')
+
+    def test_prepare_unconfirmed_without_operation_marks_unknown_and_stops(self):
+        class UnconfirmedUses(FakeUses):
+            def prepare(self, login_id, coupon_id):
+                self.calls.append(('prepare', coupon_id))
+                return {'state': 'unconfirmed', 'message': '待核实'}
+
+        uses, notifier = UnconfirmedUses(), FakeNotifier()
+        scheduler = CouponAutoScheduler(
+            uses, storage=Storage(), notifier=notifier,
+            now=lambda: datetime(2026, 12, 14, 8, 5, tzinfo=SHANGHAI),
+            sleep=lambda _seconds: None)
+        scheduler.data['wecom_url'] = (
+            'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=k')
+
+        result = scheduler.run_account('acc-1')
+
+        self.assertEqual(result, {'state': 'failed'})
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['unknown'], ['a' * 24])
+        self.assertEqual(state['status'], 'failed')
+        self.assertEqual(state['history'], [])
+        self.assertEqual(state['flow_used_mb'], 0)
+        self.assertEqual(notifier.sent, [])
+
+        uses.calls.clear()
+        second = scheduler.run_account('acc-1')
+        self.assertEqual(second, {'state': 'idle'})
+        self.assertEqual(uses.calls, [])
+
     def test_schedule_date_save_failure_does_not_mutate_live_state(self):
         class FailOnce(Storage):
             def __init__(self):

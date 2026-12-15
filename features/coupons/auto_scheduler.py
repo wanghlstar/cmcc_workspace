@@ -72,6 +72,7 @@ class CouponAutoScheduler:
         self.lock, self.quit = RLock(), Event()
         self.thread = None
         self.current, self.queue, self.load_error = None, [], ''
+        self._confirmed = False
         self.data = {'accounts': {}, 'wecom_url': ''}
         if storage is not None:
             try:
@@ -151,9 +152,9 @@ class CouponAutoScheduler:
                 state.update(date=today, flow_used_mb=0, small_count=0, large_count=0)
             return state
 
-    def _save(self, data=None):
+    def _save(self, data=None, *, force=False):
         with self.lock:
-            if self.quit.is_set():
+            if self.quit.is_set() and not force:
                 return False
             if self.load_error:
                 raise CouponAutoError(self.load_error)
@@ -286,6 +287,7 @@ class CouponAutoScheduler:
             if self.current is not None:
                 return {'state': 'busy'}
             self.current = login_id
+            self._confirmed = False
         try:
             settings = self.settings(login_id)
             if source == 'schedule':
@@ -326,8 +328,6 @@ class CouponAutoScheduler:
                     break
                 attempted.add(item['id'])
                 outcome = self._process_coupon(login_id, item)
-                if self.quit.is_set():
-                    return {'state': 'stopped'}
                 if outcome == 'success':
                     amount = flow_amount_mb(item)
                     state['flow_used_mb'] += amount
@@ -347,8 +347,6 @@ class CouponAutoScheduler:
                     if item['id'] in state['unknown']:
                         continue
                     outcome = self._process_coupon(login_id, item)
-                    if self.quit.is_set():
-                        return {'state': 'stopped'}
                     if outcome == 'success':
                         self._record_success(login_id, item, None)
                     elif outcome == 'skip':
@@ -361,7 +359,11 @@ class CouponAutoScheduler:
         finally:
             with self.lock:
                 self.current = None
-            self._save()
+            confirmed = self._confirmed
+            try:
+                self._save(force=confirmed)
+            finally:
+                self._confirmed = False
 
     def _query_all(self, login_id):
         items = []
@@ -380,7 +382,11 @@ class CouponAutoScheduler:
             return 'stop'
         state = self._state(login_id, reset=False)
         state['in_flight'] = item['id']
+        if not self._save():
+            state['in_flight'] = ''
+            return 'stop'
         operation_id = None
+        confirmed = False
         try:
             if self.quit.is_set():
                 return 'stop'
@@ -399,6 +405,10 @@ class CouponAutoScheduler:
             if not operation_id:
                 if prepared.get('state') == 'accepted':
                     return 'skip'
+                if prepared.get('state') in ('unknown', 'unconfirmed'):
+                    state.setdefault('unknown', []).append(item['id'])
+                    self._stop(login_id, item, prepared.get('message', '结果待核实'))
+                    return 'stop'
                 self._stop(login_id, item, prepared.get('message', ''))
                 return 'stop'
             if prepared.get('state') in ('risk_required', 'verification_required'):
@@ -422,6 +432,8 @@ class CouponAutoScheduler:
                     return 'stop'
                 confirm = (getattr(self.coupon_uses, 'auto_confirm', None)
                            or self.coupon_uses.confirm)
+                confirmed = True
+                self._confirmed = True
                 if requires_sms:
                     result = confirm(operation_id, sms_code=code)
                 else:
@@ -452,7 +464,7 @@ class CouponAutoScheduler:
             return 'stop'
         finally:
             state['in_flight'] = ''
-            self._save()
+            self._save(force=confirmed)
 
     def _wait_for_sms(self, operation_id, timeout):
         deadline = time.monotonic() + timeout

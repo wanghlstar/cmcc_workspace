@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 from features.coupons.client import COUPON_PROTOCOLS, ORIGIN, _cbc_encrypt, _item
+from features.coupons.device import CouponDevice, CouponDeviceError
 from features.coupons.native_captcha import RechargeCaptchaError
 from features.coupons.recharge_device import RechargeDeviceError
 from ._common import (
@@ -213,6 +214,33 @@ class CouponRedemptionMixin:
             operation.sdk_bound = bool(operation.risk_token)
             operation.risk_user_agent = headers.get('User-Agent', '')
             return response
+
+    def auto_confirm(self, operation_id, sms_code=''):
+        with self._operation(operation_id) as operation:
+            if operation.result is not None:
+                return dict(operation.result)
+            kind = operation.kind
+        if kind not in ('exchange', 'rights', 'flow'):
+            return self.confirm(operation_id, sms_code=sms_code)
+        initial = self.confirm(operation_id, sms_code=sms_code, prepare_risk=True)
+        if initial.get('state') != 'risk_required':
+            return initial
+        with self._operation(operation_id) as operation:
+            if operation.result is not None:
+                return dict(operation.result)
+            operation.current()
+            device = CouponDevice(operation.login_id, operation.client)
+            try:
+                token = device.prepare()
+            except CouponDeviceError as error:
+                raise CouponUseError(str(error), error.code or 'RISK_INITIALIZATION_FAILED', 409) from error
+            except Exception as error:
+                raise CouponUseError('官方用券校验失败，请稍后重试。', 'RISK_INITIALIZATION_FAILED', 400) from error
+            operation.risk_token = token
+            operation.sdk_bound = True
+            operation.risk_user_agent = operation.client.headers.get('User-Agent', '')
+            risk_lid = device.lid
+        return self.confirm(operation_id, sms_code=sms_code, risk_token=token, risk_lid=risk_lid)
 
     def _prepare_recharge_device(self, operation):
         if operation.recharge_device is not None:

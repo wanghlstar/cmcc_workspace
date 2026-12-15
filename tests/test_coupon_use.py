@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from curl_cffi import requests
 
 from features.coupons.client import CouponClient, CouponError, GCM_KEY, _cbc_decrypt, _cbc_encrypt, _item
+from features.coupons.device import SERVER as DEVICE_SERVER
 from features.coupons.use import CouponUseError, CouponUseManager, PAYMENT_WINDOW_SECONDS
 from workspace.http_transport import CurlHttpVersion
 
@@ -769,6 +770,42 @@ class CouponUseTests(unittest.TestCase):
         self.manager.sms(operation_id)
         self.manager.confirm(operation_id, sms_code='654321', prepare_risk=True)
         self.assertEqual(sum('/pcardvalid/' in call[0] for call in self.env.calls), 2)
+
+    def test_auto_confirm_obtains_device_risk_token_for_flow_rights_and_exchange(self):
+        for kind in ('exchange', 'flow', 'rights'):
+            with self.subTest(kind=kind):
+                self.env.row = deepcopy(ROW)
+                self.env.calls.clear()
+                self.env.sdk_calls.clear()
+                self.manager.data.clear()
+                self.storage.data.clear()
+                self.env.sdk_status = 1
+                self.env.sdk_token = 'official-risk-' + kind
+                if kind == 'flow':
+                    self.env.flow()
+                elif kind == 'rights':
+                    self.env.rights()
+                preview = self.prepare()
+                self.manager.sms(preview['operation_id'])
+                result = self.manager.auto_confirm(preview['operation_id'], sms_code='123456')
+                self.assertEqual(result['state'], 'accepted')
+                sdk_calls = [call for call in self.env.sdk_calls if call[1] == DEVICE_SERVER]
+                self.assertEqual(len(sdk_calls), 1)
+                self.assertEqual(sdk_calls[0][0], 'GET')
+                self.assertEqual(len(self.env.final_calls), 1)
+                self.assertNotIn(self.env.sdk_token, json.dumps(self.storage.data))
+                self.assertNotIn(self.env.sdk_token, json.dumps(self.manager.data))
+
+    def test_auto_confirm_device_fingerprint_failure_prevents_submission(self):
+        self.env.flow()
+        self.env.sdk_status = -6
+        preview = self.prepare()
+        self.manager.sms(preview['operation_id'])
+        with self.assertRaises(CouponUseError) as caught:
+            self.manager.auto_confirm(preview['operation_id'], sms_code='123456')
+        self.assertEqual(caught.exception.code, 'FINGERPRINT_REQUIRED')
+        self.assertEqual(self.env.final_calls, [])
+        self.assertEqual(len([call for call in self.env.sdk_calls if call[1] == DEVICE_SERVER]), 1)
 
     def test_sdk_request_reuses_wallet_login_cookie_and_restores_business_headers(self):
         preview = self.prepare()

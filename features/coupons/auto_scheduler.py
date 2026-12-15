@@ -19,7 +19,8 @@ SCOPE = 'coupon-auto'
 SKIP_ERROR_CODES = frozenset((
     'TYPE_UNSUPPORTED', 'CHANNEL_UNSUPPORTED', 'RULE_UNSUPPORTED',
     'VERIFICATION_REQUIRED', 'RULE_MISSING', 'SMS_NOT_REQUIRED',
-    'ALREADY_SUBMITTED',
+    'ALREADY_SUBMITTED', 'RISK_INITIALIZATION_FAILED', 'FINGERPRINT_REQUIRED',
+    'RISK_TRANSPORT_REQUIRED', 'RISK_RATE_LIMITED', 'RISK_STEP_REQUIRED',
 ))
 STOP_ERROR_CODES = frozenset((
     'APP_LOGIN_REQUIRED', 'APP_SESSION_EXPIRED', 'COUPON_LOGIN_REQUIRED',
@@ -419,10 +420,12 @@ class CouponAutoScheduler:
                 if self.quit.is_set():
                     self.coupon_uses.abandon(operation_id)
                     return 'stop'
+                confirm = (getattr(self.coupon_uses, 'auto_confirm', None)
+                           or self.coupon_uses.confirm)
                 if requires_sms:
-                    result = self.coupon_uses.confirm(operation_id, sms_code=code)
+                    result = confirm(operation_id, sms_code=code)
                 else:
-                    result = self.coupon_uses.confirm(operation_id)
+                    result = confirm(operation_id)
             except CouponUseError as error:
                 if error.code in SKIP_ERROR_CODES:
                     self.coupon_uses.abandon(operation_id)

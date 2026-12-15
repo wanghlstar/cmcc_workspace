@@ -446,6 +446,42 @@ class CouponAutoRunTests(unittest.TestCase):
         self.assertEqual(state['flow_used_mb'], 0)
         self.assertEqual(state['history'][0]['status'], 'skipped')
 
+    def test_auto_confirm_risk_failure_skips_and_continues(self):
+        class RiskSkipUses(FakeUses):
+            def query(self, login_id, **kwargs):
+                return {'items': [
+                    {'id': 'a' * 24, 'name': '100MB流量日包券', 'category': 'flow',
+                     'use_kind': 'flow', 'status': 'available', 'amount': '100',
+                     'unit': 'MB'},
+                    {'id': 'b' * 24, 'name': '200MB流量日包券', 'category': 'flow',
+                     'use_kind': 'flow', 'status': 'available', 'amount': '200',
+                     'unit': 'MB'},
+                ], 'has_more': False}
+
+            def prepare(self, login_id, coupon_id):
+                self.calls.append(('prepare', coupon_id))
+                return {'operation_id': 'op-' + coupon_id[0]}
+
+            def auto_confirm(self, operation_id, sms_code=''):
+                self.calls.append(('auto_confirm', operation_id, sms_code))
+                if operation_id == 'op-a':
+                    raise CouponUseError('需要设备校验', 'FINGERPRINT_REQUIRED')
+                return {'state': 'accepted'}
+
+        uses = RiskSkipUses()
+        scheduler = self._scheduler(uses)
+
+        result = scheduler.run_account('acc-1')
+
+        self.assertEqual(result, {'state': 'idle'})
+        self.assertIn(('auto_confirm', 'op-a', ''), uses.calls)
+        self.assertIn(('auto_confirm', 'op-b', ''), uses.calls)
+        self.assertEqual(uses.abandoned, ['op-a'])
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['flow_used_mb'], 200)
+        self.assertEqual([row['status'] for row in state['history']],
+                         ['skipped', 'success'])
+
     def test_sms_timeout_abandons_and_stops(self):
         class TimeoutUses(FakeUses):
             def prepare(self, login_id, coupon_id):

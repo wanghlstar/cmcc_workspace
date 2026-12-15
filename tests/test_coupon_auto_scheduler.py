@@ -1,6 +1,7 @@
 from datetime import datetime
-from threading import Barrier, Thread
+from threading import Barrier, Event, Thread
 from unittest import mock
+import time
 import unittest
 
 from features.coupons._common import CouponUseError
@@ -671,3 +672,116 @@ class CouponAutoRunTests(unittest.TestCase):
         second = scheduler.run_account('acc-1')
         self.assertEqual(second, {'state': 'idle'})
         self.assertEqual(uses.calls, [])
+
+class CouponAutoHardeningTests(unittest.TestCase):
+    def test_schedule_date_save_failure_does_not_mutate_live_state(self):
+        class FailOnce(Storage):
+            def __init__(self):
+                super().__init__()
+                self.fail_next = False
+
+            def save_activity_data(self, scope, data):
+                if self.fail_next:
+                    self.fail_next = False
+                    raise OSError('write failed')
+                super().save_activity_data(scope, data)
+
+        now = lambda: datetime(2026, 12, 14, 8, 5, tzinfo=SHANGHAI)
+        uses, storage = FakeUses(), FailOnce()
+        uses.query = mock.Mock(side_effect=AssertionError('query must not run'))
+        uses.busy_login = mock.Mock(side_effect=AssertionError('busy must not run'))
+        scheduler = CouponAutoScheduler(
+            uses, storage=storage, now=now, sleep=lambda _seconds: None)
+        scheduler.save_settings('acc-1', {'enabled': True, 'clock': '08:00'})
+        storage.fail_next = True
+        with self.assertRaises(OSError):
+            scheduler.run_account('acc-1', source='schedule')
+        self.assertEqual(scheduler._state('acc-1')['schedule_date'], '')
+        reloaded = CouponAutoScheduler(FakeUses(), storage=storage, now=now)
+        self.assertEqual(reloaded._state('acc-1')['schedule_date'], '')
+        self.assertEqual(uses.calls, [])
+
+    def test_malformed_persisted_settings_set_load_error_and_block_tick_writes(self):
+        cases = (
+            {'enabled': True, 'clock': 'not-a-clock'},
+            {'enabled': True, 'flow_cap_mb': 0},
+        )
+        for settings in cases:
+            with self.subTest(settings=settings):
+                storage = Storage()
+                original = {'accounts': {'acc-1': {'settings': settings}}}
+                storage.activities['coupon-auto'] = original
+                scheduler = CouponAutoScheduler(
+                    FakeUses(), storage=storage,
+                    now=lambda: datetime(2026, 12, 14, 8, 5, tzinfo=SHANGHAI))
+                self.assertTrue(scheduler.load_error)
+                self.assertIsNone(scheduler.tick())
+                with self.assertRaises(CouponAutoError):
+                    scheduler.save_settings('acc-1', {'enabled': True})
+                self.assertEqual(storage.activities['coupon-auto'], original)
+
+    def test_wait_for_sms_returns_none_immediately_when_quit_is_set(self):
+        class ImmediateSms:
+            def __init__(self):
+                self.calls = 0
+
+            def sms_status(self, operation_id):
+                self.calls += 1
+                return {'received': True, 'sms_code': '123456'}
+
+        uses, sleep = ImmediateSms(), mock.Mock()
+        scheduler = CouponAutoScheduler(uses, storage=Storage(), sleep=sleep)
+        scheduler.quit.set()
+        self.assertIsNone(scheduler._wait_for_sms('op-1', 900))
+        self.assertEqual(uses.calls, 0)
+        sleep.assert_not_called()
+
+    def test_save_is_noop_after_quit(self):
+        storage = Storage()
+        scheduler = CouponAutoScheduler(None, storage=storage)
+        scheduler.quit.set()
+        scheduler._save()
+        scheduler._save({'accounts': {'acc-1': {}}, 'wecom_url': ''})
+        self.assertNotIn('coupon-auto', storage.activities)
+
+    def test_shutdown_stops_thread_during_sms_wait_without_late_writes(self):
+        class RecordingStorage(Storage):
+            def __init__(self):
+                super().__init__()
+                self.activity_writes = 0
+
+            def save_activity_data(self, scope, data):
+                self.activity_writes += 1
+                super().save_activity_data(scope, data)
+
+        class WaitingUses(FakeUses):
+            def __init__(self):
+                super().__init__()
+                self.sms_started = Event()
+
+            def prepare(self, login_id, coupon_id):
+                self.calls.append(('prepare', coupon_id))
+                return {'operation_id': 'op-1', 'requires_sms': True}
+
+            def sms_status(self, operation_id):
+                self.sms_started.set()
+                return {'received': False}
+
+        storage, uses = RecordingStorage(), WaitingUses()
+        scheduler = CouponAutoScheduler(
+            uses, storage=storage, notifier=FakeNotifier(),
+            now=lambda: datetime(2026, 12, 14, 8, 5, tzinfo=SHANGHAI),
+            sleep=lambda _seconds: time.sleep(0.05),
+        )
+        scheduler.data['accounts']['acc-1'] = {
+            'settings': {**DEFAULT_SETTINGS, 'sms_timeout_seconds': 0.5},
+        }
+        scheduler.run_now('acc-1')
+        scheduler.start()
+        self.addCleanup(scheduler.shutdown)
+        self.assertTrue(uses.sms_started.wait(timeout=2))
+        writes_at_shutdown = storage.activity_writes
+        scheduler.shutdown()
+        self.assertFalse(scheduler.thread.is_alive())
+        self.assertEqual(storage.activity_writes, writes_at_shutdown)
+        self.assertEqual(uses.calls, [('prepare', 'a' * 24)])

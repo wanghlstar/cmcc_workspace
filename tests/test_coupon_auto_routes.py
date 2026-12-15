@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
+from features.coupons._common import CouponUseError
 from features.coupons.auto import DEFAULT_SETTINGS
 from features.coupons.auto_scheduler import STATE_DEFAULTS, CouponAutoError, CouponAutoScheduler
 from recharge.cmcc import SHANGHAI
@@ -110,6 +111,20 @@ class CouponAutoRouteTests(unittest.TestCase):
             repeated = self.client.post('/api/coupons/auto/run', json={'login_id': self.login_id})
             self.assertEqual(repeated.status_code, 200)
         self.assertEqual(self.scheduler.queue, [self.login_id])
+
+    def test_coupon_use_error_keeps_existing_account_error_contract(self):
+        with mock.patch.object(
+                self.app.extensions['coupon_uses'], 'prepare',
+                side_effect=CouponUseError('禁止', 'APP_LOGIN_REQUIRED', 401)):
+            response = self.client.post('/api/coupons/use/prepare', json={
+                'login_id': self.login_id, 'coupon_id': 'coupon-1',
+            })
+        self.assertEqual(response.status_code, 401)
+        data = response.get_json()
+        self.assertEqual(data['error'], '禁止')
+        self.assertEqual(data['code'], 'APP_LOGIN_REQUIRED')
+        self.assertIn('account', data)
+        self.assertEqual(data['account']['id'], self.login_id)
 
     def test_wecom_url_is_saved_masked_and_never_echoed_in_full(self):
         response = self.client.post('/api/coupons/auto/wecom', json={'url': VALID_URL})

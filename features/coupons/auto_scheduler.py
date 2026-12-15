@@ -90,6 +90,7 @@ class CouponAutoScheduler:
                         for key in ('settings', 'state'):
                             if key in record and not isinstance(record[key], dict):
                                 raise ValueError('自动兑换账号记录格式无效')
+                        _validate_settings({**DEFAULT_SETTINGS, **record.get('settings', {})})
                     self.data.update(loaded)
             except Exception as error:
                 self.load_error = str(error) or '自动兑换数据读取失败'
@@ -151,10 +152,13 @@ class CouponAutoScheduler:
 
     def _save(self, data=None):
         with self.lock:
+            if self.quit.is_set():
+                return False
             if self.load_error:
                 raise CouponAutoError(self.load_error)
             if self.storage is not None:
                 self.storage.save_activity_data(SCOPE, deepcopy(self.data if data is None else data))
+            return True
 
     @staticmethod
     def _masked_wecom_url(url):
@@ -217,7 +221,11 @@ class CouponAutoScheduler:
         return {'state': 'queued'}
 
     def tick(self):
+        if self.quit.is_set():
+            return None
         with self.lock:
+            if self.load_error:
+                return None
             queued = self.queue.pop(0) if self.queue else None
         if queued is not None:
             return self.run_account(queued, source='manual')
@@ -225,7 +233,7 @@ class CouponAutoScheduler:
         today = now.strftime('%Y-%m-%d')
         due = None
         with self.lock:
-            if self.load_error:
+            if self.quit.is_set():
                 return None
             for login_id, record in self.data['accounts'].items():
                 settings = {**DEFAULT_SETTINGS, **record.get('settings', {})}
@@ -240,7 +248,7 @@ class CouponAutoScheduler:
                     continue
                 due = login_id
                 break
-        if due is None:
+        if self.quit.is_set() or due is None:
             return None
         return self.run_account(due, source='schedule')
 
@@ -264,12 +272,15 @@ class CouponAutoScheduler:
             self.thread.start()
 
     def shutdown(self):
-        self.quit.set()
-        thread = self.thread
+        with self.lock:
+            self.quit.set()
+            thread = self.thread
         if thread is not None:
             thread.join(timeout=2)
 
     def run_account(self, login_id, source='manual'):
+        if self.quit.is_set():
+            return {'state': 'stopped'}
         with self.lock:
             if self.current is not None:
                 return {'state': 'busy'}
@@ -279,9 +290,18 @@ class CouponAutoScheduler:
             if source == 'schedule':
                 if not settings['enabled']:
                     return {'state': 'disabled'}
-                state = self._state(login_id, reset=False)
-                state['schedule_date'] = self.now().strftime('%Y-%m-%d')
-                self._save()
+                with self.lock:
+                    if self.quit.is_set():
+                        return {'state': 'stopped'}
+                    state = self._state(login_id, reset=False)
+                    today = self.now().strftime('%Y-%m-%d')
+                    data = deepcopy(self.data)
+                    self._record(login_id, data)['state']['schedule_date'] = today
+                    if not self._save(data):
+                        return {'state': 'stopped'}
+                    state['schedule_date'] = today
+            if self.quit.is_set():
+                return {'state': 'stopped'}
             if self.coupon_uses.busy_login(login_id):
                 return {'state': 'busy', 'message': '账号正在其他用券流程中'}
             state = self._state(login_id)
@@ -289,16 +309,24 @@ class CouponAutoScheduler:
             state['last_source'] = source
             state['status'] = 'running'
             self._save()
+            if self.quit.is_set():
+                return {'state': 'stopped'}
             items = self._query_all(login_id)
+            if self.quit.is_set():
+                return {'state': 'stopped'}
             stopped = False
             attempted = set()
             while not stopped:
+                if self.quit.is_set():
+                    return {'state': 'stopped'}
                 item = pick_flow_coupon(
                     items, settings, state, attempted | set(state['unknown']))
                 if item is None:
                     break
                 attempted.add(item['id'])
                 outcome = self._process_coupon(login_id, item)
+                if self.quit.is_set():
+                    return {'state': 'stopped'}
                 if outcome == 'success':
                     amount = flow_amount_mb(item)
                     state['flow_used_mb'] += amount
@@ -313,9 +341,13 @@ class CouponAutoScheduler:
                     stopped = True
             if not stopped and settings['fee_amount']:
                 for item in fee_coupons(items, settings['fee_amount']):
+                    if self.quit.is_set():
+                        return {'state': 'stopped'}
                     if item['id'] in state['unknown']:
                         continue
                     outcome = self._process_coupon(login_id, item)
+                    if self.quit.is_set():
+                        return {'state': 'stopped'}
                     if outcome == 'success':
                         self._record_success(login_id, item, None)
                     elif outcome == 'skip':
@@ -333,6 +365,8 @@ class CouponAutoScheduler:
     def _query_all(self, login_id):
         items = []
         for page in range(1, 1001):
+            if self.quit.is_set():
+                break
             result = self.coupon_uses.query(
                 login_id, state='available', page=page, sort='default')
             items.extend(result.get('items', []))
@@ -341,10 +375,14 @@ class CouponAutoScheduler:
         return items
 
     def _process_coupon(self, login_id, item):
+        if self.quit.is_set():
+            return 'stop'
         state = self._state(login_id, reset=False)
         state['in_flight'] = item['id']
         operation_id = None
         try:
+            if self.quit.is_set():
+                return 'stop'
             try:
                 prepared = self.coupon_uses.prepare(login_id, item['id'])
             except CouponUseError as error:
@@ -367,13 +405,21 @@ class CouponAutoScheduler:
                 return 'skip'
             try:
                 result = prepared
-                if prepared.get('requires_sms'):
+                requires_sms = prepared.get('requires_sms')
+                code = ''
+                if requires_sms:
                     code = self._wait_for_sms(
                         operation_id, self.settings(login_id)['sms_timeout_seconds'])
                     if code is None:
                         self.coupon_uses.abandon(operation_id)
+                        if self.quit.is_set():
+                            return 'stop'
                         self._stop(login_id, item, '等待短信超时')
                         return 'stop'
+                if self.quit.is_set():
+                    self.coupon_uses.abandon(operation_id)
+                    return 'stop'
+                if requires_sms:
                     result = self.coupon_uses.confirm(operation_id, sms_code=code)
                 else:
                     result = self.coupon_uses.confirm(operation_id)
@@ -406,12 +452,16 @@ class CouponAutoScheduler:
     def _wait_for_sms(self, operation_id, timeout):
         deadline = time.monotonic() + timeout
         while True:
+            if self.quit.is_set():
+                return None
             result = self.coupon_uses.sms_status(operation_id)
             if result.get('received'):
                 return result.get('sms_code', '')
             if time.monotonic() >= deadline:
                 return None
             self.sleep(1)
+            if self.quit.is_set():
+                return None
 
     def _record_success(self, login_id, item, amount):
         settings = self.settings(login_id)
@@ -424,7 +474,7 @@ class CouponAutoScheduler:
         self._save()
         with self.lock:
             wecom_url = self.data.get('wecom_url')
-        if self.notifier and wecom_url:
+        if self.notifier and wecom_url and not self.quit.is_set():
             try:
                 amount_text = f'{amount}MB' if amount is not None else str(item.get('amount', ''))
                 text = self.notifier.success_text(

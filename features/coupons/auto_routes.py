@@ -10,10 +10,6 @@ def register_coupon_auto(app, coordinator, coupon_uses, *, database):
     scheduler = CouponAutoScheduler(coupon_uses, storage=database, notifier=WeComNotifier())
     app.extensions['coupon_auto_scheduler'] = scheduler
 
-    @app.errorhandler(CouponUseError)
-    def coupon_use_error(error):
-        return jsonify(error=str(error), code=error.code), error.status
-
     @app.errorhandler(CouponAutoError)
     def coupon_auto_error(error):
         return jsonify(error=str(error)), 400

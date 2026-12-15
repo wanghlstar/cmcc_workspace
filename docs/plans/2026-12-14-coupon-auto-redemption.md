@@ -1,5 +1,7 @@
 # 卡券自动兑换 Implementation Plan
 
+> **2026-12-15 更新：** 默认配置、话费兑换券筛选、短信冷却/风控停止策略、设备指纹配置和自动兑换前端进度窗已变更。本文件保留原始实施步骤；当前行为以 `2026-12-14-coupon-auto-redemption-design.md` 为准，详见文末“2026-12-15 变更记录”。
+
 > **For Claude:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
 
 **Goal:** 为每个账号增加可配置的卡券自动兑换：流量券按到期和大小排序、受每日总量与尺寸配额限制，话费券只兑换指定面额，成功后企业微信推送。
@@ -1099,3 +1101,13 @@ git log --oneline -8
 ```
 
 不要自动部署到 NAS；部署按现有 rsync + `docker compose up -d --build` 流程单独确认。
+
+## 2026-12-15 变更记录
+
+- **默认配置**：`clock` `07:30`、`flow_cap_mb` `500`、`sms_timeout_seconds` `280`、`low_flow_clock_1/2` `09:10`/`13:10`、`low_flow_max_coupons` `1`；低余量开关默认仍关闭。
+- **话费券**：改为 `category=fee` 且名称含“话费兑换券”；`fee_amount` 留空兑换全部，填数字按面额筛选；满减/加赠不处理。
+- **短信**：自动流程两次发码至少间隔 `61` 秒；官方 `500021`（同一分钟不能发送多条短信）保留 `retMsg` 并停止本次；`FINGERPRINT_REQUIRED`/`RISK_TRANSPORT_REQUIRED` 跳过后停止本次。
+- **进度与诊断**：状态增加 `progress`（最多 50 条）和 `last_failure`（券、阶段、错误码、时间）；跳过原因写成“需人工处理（阶段:错误码）”；状态消息附带阶段与券名。
+- **设备风控**：增加用户授权的一次性设备指纹配置 `coupon-device-fingerprint.json`（按账号、权限 600、不入仓库），由 Python `CouponDevice` 读取；不使用浏览器/WebView 执行业务逻辑。指纹缺失/被拒时按需人工跳过并停止。多账号需按账号/设备分别同步验证。
+- **前端**：自动兑换面板增加右下角进度小窗；状态中文（空闲/排队中/执行中/失败等）；最近结果倒序保留 5 条；话费兑换券面额留空提示。
+- **验证**：后端券相关测试 238 通过、1 跳过；前端 `couponAuto` 测试、类型检查和构建通过；NAS 已部署并验证 500MB 流量券自动兑换成功。

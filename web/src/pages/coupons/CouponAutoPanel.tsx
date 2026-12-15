@@ -27,6 +27,86 @@ function numberValue(value: number | string | null): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+const AUTO_CLOCK_PATTERN = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
+const AUTO_FEE_PATTERN = /^[0-9]+(?:\.[0-9]+)?$/;
+
+interface CouponAutoSettingsInput {
+  enabled: boolean;
+  clock: string;
+  flowCapMb: number | null;
+  smallMaxMb: number | null;
+  smallLimit: number | null;
+  largeLimit: number | null;
+  feeAmount: string;
+  smsTimeoutSeconds: number | null;
+}
+
+interface CouponAutoSettingsPayload {
+  enabled: boolean;
+  clock: string;
+  flow_cap_mb: number;
+  small_max_mb: number;
+  small_limit: number;
+  large_limit: number;
+  fee_amount: string;
+  sms_timeout_seconds: number;
+}
+
+function isIntegerInRange(value: number | null, low: number, high: number): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= low && value <= high;
+}
+
+function validateAutoSettings(
+  input: CouponAutoSettingsInput,
+): { error: string } | { payload: CouponAutoSettingsPayload } {
+  const {
+    enabled,
+    clock,
+    flowCapMb,
+    smallMaxMb,
+    smallLimit,
+    largeLimit,
+    feeAmount,
+    smsTimeoutSeconds,
+  } = input;
+  if (!AUTO_CLOCK_PATTERN.test(clock)) {
+    return { error: '执行时间格式无效，请使用 HH:MM' };
+  }
+  if (!isIntegerInRange(flowCapMb, 1, 10240)) {
+    return { error: '流量上限需为 1-10240 的整数' };
+  }
+  if (!isIntegerInRange(smallMaxMb, 1, 10240)) {
+    return { error: '小流量阈值需为 1-10240 的整数' };
+  }
+  if (!isIntegerInRange(smallLimit, 0, 20)) {
+    return { error: '小流量张数需为 0-20 的整数' };
+  }
+  if (!isIntegerInRange(largeLimit, 0, 20)) {
+    return { error: '大流量张数需为 0-20 的整数' };
+  }
+  if (!isIntegerInRange(smsTimeoutSeconds, 30, 900)) {
+    return { error: '短信超时需为 30-900 的整数' };
+  }
+  if (smallMaxMb > flowCapMb) {
+    return { error: '小流量阈值不能大于流量上限' };
+  }
+  if (feeAmount && (!AUTO_FEE_PATTERN.test(feeAmount) || Number(feeAmount) <= 0)) {
+    return { error: '话费面额格式无效' };
+  }
+  return {
+    payload: {
+      enabled,
+      clock,
+      flow_cap_mb: flowCapMb,
+      small_max_mb: smallMaxMb,
+      small_limit: smallLimit,
+      large_limit: largeLimit,
+      fee_amount: feeAmount,
+      sms_timeout_seconds: smsTimeoutSeconds,
+    },
+  };
+}
+
 export function CouponAutoPanel({ open, accounts, onClose }: CouponAutoPanelProps) {
   const [autoData, setAutoData] = useState<CouponAutoResponse | null>(null);
   const [selectedLoginId, setSelectedLoginId] = useState('');
@@ -48,7 +128,9 @@ export function CouponAutoPanel({ open, accounts, onClose }: CouponAutoPanelProp
   const pollTimerRef = useRef<number | null>(null);
   const pollSeqRef = useRef(0);
   const selectedLoginIdRef = useRef('');
+  const openRef = useRef(open);
   selectedLoginIdRef.current = selectedLoginId;
+  openRef.current = open;
 
   const clearPoll = () => {
     if (pollTimerRef.current !== null) {
@@ -118,46 +200,53 @@ export function CouponAutoPanel({ open, accounts, onClose }: CouponAutoPanelProp
 
   const handleSaveSettings = async () => {
     if (!selectedLoginId) return;
+    const validation = validateAutoSettings({
+      enabled,
+      clock,
+      flowCapMb,
+      smallMaxMb,
+      smallLimit,
+      largeLimit,
+      feeAmount,
+      smsTimeoutSeconds,
+    });
+    if ('error' in validation) {
+      setError(validation.error);
+      setNotice('');
+      return;
+    }
     setSaving(true);
     setError('');
     setNotice('');
     try {
-      await saveCouponAutoSettings({
-        login_id: selectedLoginId,
-        enabled,
-        clock,
-        flow_cap_mb: flowCapMb ?? 0,
-        small_max_mb: smallMaxMb ?? 0,
-        small_limit: smallLimit ?? 0,
-        large_limit: largeLimit ?? 0,
-        fee_amount: feeAmount,
-        sms_timeout_seconds: smsTimeoutSeconds ?? 0,
-      });
+      await saveCouponAutoSettings({ login_id: selectedLoginId, ...validation.payload });
+      if (!openRef.current) return;
       const res = await fetchCouponAuto();
+      if (!openRef.current) return;
       setAutoData(res);
       setNotice('设置已保存');
     } catch (err) {
-      setError(errorMessage(err));
+      if (openRef.current) setError(errorMessage(err));
     } finally {
       setSaving(false);
     }
   };
 
   const schedulePoll = (loginId: string) => {
-    if (selectedLoginIdRef.current !== loginId) return;
+    if (!openRef.current || selectedLoginIdRef.current !== loginId) return;
     clearPoll();
     const seq = pollSeqRef.current;
     pollTimerRef.current = window.setTimeout(() => {
       void (async () => {
         try {
           const res = await fetchCouponAuto();
-          if (seq !== pollSeqRef.current) return;
+          if (!openRef.current || seq !== pollSeqRef.current) return;
           setAutoData(res);
           if (res.accounts[loginId]?.state.status === 'running') {
             schedulePoll(loginId);
           }
         } catch (err) {
-          if (seq === pollSeqRef.current) setError(errorMessage(err));
+          if (openRef.current && seq === pollSeqRef.current) setError(errorMessage(err));
         }
       })();
     }, 3000);
@@ -171,7 +260,9 @@ export function CouponAutoPanel({ open, accounts, onClose }: CouponAutoPanelProp
     setNotice('');
     try {
       await runCouponAuto(loginId);
+      if (!openRef.current) return;
       const res = await fetchCouponAuto();
+      if (!openRef.current) return;
       setAutoData(res);
       if (res.accounts[loginId]?.state.status === 'running') {
         schedulePoll(loginId);
@@ -179,7 +270,7 @@ export function CouponAutoPanel({ open, accounts, onClose }: CouponAutoPanelProp
         setNotice('已提交执行');
       }
     } catch (err) {
-      setError(errorMessage(err));
+      if (openRef.current) setError(errorMessage(err));
     } finally {
       setRunning(false);
     }
@@ -192,13 +283,22 @@ export function CouponAutoPanel({ open, accounts, onClose }: CouponAutoPanelProp
     setError('');
     setNotice('');
     try {
-      await saveCouponAutoWecom({ url });
-      const res = await fetchCouponAuto();
-      setAutoData(res);
+      const result = await saveCouponAutoWecom({ url });
       setWecomUrl('');
+      if ('configured' in result) {
+        setAutoData((prev) =>
+          prev
+            ? { ...prev, wecom: { configured: result.configured, masked: result.masked } }
+            : prev,
+        );
+      }
+      if (!openRef.current) return;
+      const res = await fetchCouponAuto();
+      if (!openRef.current) return;
+      setAutoData(res);
       setNotice('企业微信地址已保存');
     } catch (err) {
-      setError(errorMessage(err));
+      if (openRef.current) setError(errorMessage(err));
     } finally {
       setSaving(false);
     }
@@ -209,11 +309,11 @@ export function CouponAutoPanel({ open, accounts, onClose }: CouponAutoPanelProp
     setNotice('');
     try {
       const result = await saveCouponAutoWecom({ test: true });
-      const message =
-        result && typeof result === 'object' && typeof (result as { message?: unknown }).message === 'string'
-          ? (result as { message: string }).message
-          : '测试推送已发送';
-      setNotice(message);
+      if ('ok' in result && result.ok === false) {
+        setError(result.error || '测试推送失败');
+        return;
+      }
+      setNotice('测试推送已发送');
     } catch (err) {
       setError(errorMessage(err));
     }
@@ -278,7 +378,9 @@ export function CouponAutoPanel({ open, accounts, onClose }: CouponAutoPanelProp
                 <Text style={{ display: 'block', marginBottom: 4 }}>流量上限（MB）</Text>
                 <InputNumber
                   aria-label="流量上限(MB)"
-                  min={0}
+                  min={1}
+                  max={10240}
+                  precision={0}
                   value={flowCapMb}
                   onChange={(value) => setFlowCapMb(numberValue(value))}
                 />
@@ -287,7 +389,9 @@ export function CouponAutoPanel({ open, accounts, onClose }: CouponAutoPanelProp
                 <Text style={{ display: 'block', marginBottom: 4 }}>小流量阈值（MB）</Text>
                 <InputNumber
                   aria-label="小流量阈值(MB)"
-                  min={0}
+                  min={1}
+                  max={10240}
+                  precision={0}
                   value={smallMaxMb}
                   onChange={(value) => setSmallMaxMb(numberValue(value))}
                 />
@@ -297,6 +401,7 @@ export function CouponAutoPanel({ open, accounts, onClose }: CouponAutoPanelProp
                 <InputNumber
                   aria-label="小流量张数"
                   min={0}
+                  max={20}
                   precision={0}
                   value={smallLimit}
                   onChange={(value) => setSmallLimit(numberValue(value))}
@@ -307,6 +412,7 @@ export function CouponAutoPanel({ open, accounts, onClose }: CouponAutoPanelProp
                 <InputNumber
                   aria-label="大流量张数"
                   min={0}
+                  max={20}
                   precision={0}
                   value={largeLimit}
                   onChange={(value) => setLargeLimit(numberValue(value))}
@@ -324,7 +430,8 @@ export function CouponAutoPanel({ open, accounts, onClose }: CouponAutoPanelProp
                 <Text style={{ display: 'block', marginBottom: 4 }}>短信超时（秒）</Text>
                 <InputNumber
                   aria-label="短信超时(秒)"
-                  min={0}
+                  min={30}
+                  max={900}
                   precision={0}
                   value={smsTimeoutSeconds}
                   onChange={(value) => setSmsTimeoutSeconds(numberValue(value))}

@@ -266,9 +266,22 @@ export function runCouponAuto(login_id: string): Promise<{ state: string }> {
   });
 }
 
+export interface CouponAutoWecomConfigResult {
+  configured: boolean;
+  masked: string;
+}
+
+export interface CouponAutoWecomTestResult {
+  ok: boolean;
+  error?: string;
+}
+
 export function saveCouponAutoWecom(payload: {
   url?: string;
   test?: boolean;
-}): Promise<unknown> {
-  return apiRequest<unknown>('/api/coupons/auto/wecom', { body: payload });
+}): Promise<CouponAutoWecomConfigResult | CouponAutoWecomTestResult> {
+  return apiRequest<CouponAutoWecomConfigResult | CouponAutoWecomTestResult>(
+    '/api/coupons/auto/wecom',
+    { body: payload },
+  );
 }

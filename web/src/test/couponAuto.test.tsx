@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceProviders } from '../core/providers';
 import type { CouponAutoResponse } from '../api/coupons';
@@ -135,6 +136,15 @@ function renderPanel(
     </WorkspaceProviders>,
   );
   return { ...utils, onClose };
+}
+
+function ClosablePanel() {
+  const [open, setOpen] = useState(true);
+  return (
+    <WorkspaceProviders nonce="coupon-auto-nonce" motion={false}>
+      <CouponAutoPanel open={open} accounts={accounts} onClose={() => setOpen(false)} />
+    </WorkspaceProviders>
+  );
 }
 
 afterEach(() => {
@@ -317,7 +327,7 @@ describe('CouponAutoPanel', () => {
       if (call.url === '/api/csrf') return jsonResponse({ csrf_token: 'csrf-auto' });
       if (call.url === '/api/coupons/auto/wecom') {
         configured = true;
-        return jsonResponse({ ok: true, masked });
+        return jsonResponse({ configured: true, masked });
       }
       if (call.url === '/api/coupons/auto') {
         return jsonResponse(
@@ -402,5 +412,221 @@ describe('CouponAutoPanel', () => {
       await flushPromises();
     });
     expect(autoGets).toBe(getsAfterRun + 1);
+  });
+
+  it('does not schedule polling after the modal closes while a run status fetch is in flight', async () => {
+    let autoGets = 0;
+    let resolvePendingAuto!: (response: Response) => void;
+    const pendingAuto = new Promise<Response>((resolve) => {
+      resolvePendingAuto = resolve;
+    });
+    let runTriggered = false;
+    mockFetch((call) => {
+      if (call.url === '/api/csrf') return jsonResponse({ csrf_token: 'csrf-auto' });
+      if (call.url === '/api/coupons/auto/run') {
+        runTriggered = true;
+        return jsonResponse({ state: 'queued' });
+      }
+      if (call.url === '/api/coupons/auto') {
+        autoGets += 1;
+        if (runTriggered) return pendingAuto;
+        return jsonResponse(makeSnapshot({ status: 'idle', message: '等待执行' }));
+      }
+      return jsonResponse({});
+    });
+
+    render(<ClosablePanel />);
+    await screen.findByText('自动兑换');
+    await waitFor(() => {
+      expect(screen.getByLabelText('执行时间')).toHaveValue('08:00');
+    });
+
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole('button', { name: '立即执行' }));
+    await act(async () => {
+      await flushPromises();
+    });
+    expect(autoGets).toBe(2);
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    await act(async () => {
+      await flushPromises();
+    });
+
+    await act(async () => {
+      resolvePendingAuto(jsonResponse(makeSnapshot({ status: 'running', message: '执行中' })));
+      await flushPromises();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(9000);
+      await flushPromises();
+    });
+    expect(autoGets).toBe(2);
+  });
+
+  it('reports a failed WeCom test push as an error instead of a success notice', async () => {
+    const calls = mockFetch((call) => {
+      if (call.url === '/api/csrf') return jsonResponse({ csrf_token: 'csrf-auto' });
+      if (call.url === '/api/coupons/auto/wecom') {
+        return jsonResponse({ ok: false, error: '企业微信推送失败' });
+      }
+      if (call.url === '/api/coupons/auto') return jsonResponse(makeSnapshot());
+      return jsonResponse({});
+    });
+
+    renderPanel();
+    await screen.findByText('自动兑换');
+    await waitFor(() => {
+      expect(screen.getByLabelText('执行时间')).toHaveValue('08:00');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '测试推送' }));
+    expect(await screen.findByText('企业微信推送失败')).toBeInTheDocument();
+    expect(screen.queryByText('测试推送已发送')).not.toBeInTheDocument();
+    const testCall = calls.find((call) => call.url === '/api/coupons/auto/wecom')!;
+    expect(testCall.body).toEqual({ test: true });
+  });
+
+  it('clears the WeCom input after saving even when the refetch fails', async () => {
+    const fullUrl = 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=SECRET-FULL-KEY-456';
+    const masked = 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=****-456';
+    let autoGets = 0;
+    mockFetch((call) => {
+      if (call.url === '/api/csrf') return jsonResponse({ csrf_token: 'csrf-auto' });
+      if (call.url === '/api/coupons/auto/wecom') {
+        return jsonResponse({ configured: true, masked });
+      }
+      if (call.url === '/api/coupons/auto') {
+        autoGets += 1;
+        if (autoGets === 1) return jsonResponse(makeSnapshot());
+        throw new Error('刷新快照失败');
+      }
+      return jsonResponse({});
+    });
+
+    renderPanel();
+    await screen.findByText('自动兑换');
+    await waitFor(() => {
+      expect(screen.getByLabelText('执行时间')).toHaveValue('08:00');
+    });
+
+    const urlInput = screen.getByLabelText('企业微信地址');
+    fireEvent.change(urlInput, { target: { value: fullUrl } });
+    fireEvent.click(screen.getByRole('button', { name: '保存企业微信地址' }));
+
+    expect(await screen.findByText('刷新快照失败')).toBeInTheDocument();
+    expect(urlInput).toHaveValue('');
+    expect(screen.queryByDisplayValue(fullUrl)).not.toBeInTheDocument();
+    expect(screen.queryByText(fullUrl)).not.toBeInTheDocument();
+    expect(
+      screen.getByText((content) => content.includes('当前企业微信：') && content.includes(masked)),
+    ).toBeInTheDocument();
+  });
+
+  it('blocks invalid settings before calling the API', async () => {
+    let settingsPosts = 0;
+    mockFetch((call) => {
+      if (call.url === '/api/csrf') return jsonResponse({ csrf_token: 'csrf-auto' });
+      if (call.url === '/api/coupons/auto/settings') {
+        settingsPosts += 1;
+        return jsonResponse(makeSnapshot());
+      }
+      if (call.url === '/api/coupons/auto') return jsonResponse(makeSnapshot());
+      return jsonResponse({});
+    });
+
+    renderPanel();
+    await screen.findByText('自动兑换');
+    await waitFor(() => {
+      expect(screen.getByLabelText('流量上限(MB)')).toHaveValue('500');
+    });
+
+    const flowCap = screen.getByLabelText('流量上限(MB)');
+    fireEvent.change(flowCap, { target: { value: '' } });
+    fireEvent.blur(flowCap);
+    await waitFor(() => {
+      expect(flowCap).toHaveValue('');
+    });
+    fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
+    expect(await screen.findByText(/流量上限需为/)).toBeInTheDocument();
+    expect(settingsPosts).toBe(0);
+
+    fireEvent.change(flowCap, { target: { value: '500' } });
+    fireEvent.blur(flowCap);
+    const clock = screen.getByLabelText('执行时间');
+    fireEvent.change(clock, { target: { value: '25:00' } });
+    await waitFor(() => {
+      expect(flowCap).toHaveValue('500');
+    });
+    fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
+    expect(await screen.findByText('执行时间格式无效，请使用 HH:MM')).toBeInTheDocument();
+    expect(settingsPosts).toBe(0);
+
+    fireEvent.change(clock, { target: { value: '08:00' } });
+    const smallMax = screen.getByLabelText('小流量阈值(MB)');
+    fireEvent.change(smallMax, { target: { value: '600' } });
+    fireEvent.blur(smallMax);
+    await waitFor(() => {
+      expect(smallMax).toHaveValue('600');
+    });
+    fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
+    expect(await screen.findByText('小流量阈值不能大于流量上限')).toBeInTheDocument();
+    expect(settingsPosts).toBe(0);
+
+    fireEvent.change(smallMax, { target: { value: '100' } });
+    fireEvent.blur(smallMax);
+    fireEvent.change(screen.getByLabelText('话费面额'), { target: { value: '1.2.3' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
+    expect(await screen.findByText('话费面额格式无效')).toBeInTheDocument();
+    expect(settingsPosts).toBe(0);
+  });
+
+  it('saves valid boundary settings with exact numeric values', async () => {
+    const calls = mockFetch((call) => {
+      if (call.url === '/api/csrf') return jsonResponse({ csrf_token: 'csrf-auto' });
+      if (call.url === '/api/coupons/auto/settings') return jsonResponse(makeSnapshot());
+      if (call.url === '/api/coupons/auto') return jsonResponse(makeSnapshot());
+      return jsonResponse({});
+    });
+
+    renderPanel();
+    await screen.findByText('自动兑换');
+    await waitFor(() => {
+      expect(screen.getByLabelText('流量上限(MB)')).toHaveValue('500');
+    });
+
+    const setNumber = async (label: string, value: number) => {
+      const input = screen.getByLabelText(label);
+      fireEvent.change(input, { target: { value: String(value) } });
+      fireEvent.blur(input);
+      await waitFor(() => {
+        expect(input).toHaveValue(String(value));
+      });
+    };
+
+    await setNumber('流量上限(MB)', 10240);
+    await setNumber('小流量阈值(MB)', 10240);
+    await setNumber('小流量张数', 20);
+    await setNumber('大流量张数', 20);
+    await setNumber('短信超时(秒)', 900);
+    fireEvent.change(screen.getByLabelText('执行时间'), { target: { value: '23:59' } });
+    fireEvent.change(screen.getByLabelText('话费面额'), { target: { value: '0.01' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
+
+    await waitFor(() => {
+      expect(calls.some((call) => call.url === '/api/coupons/auto/settings')).toBe(true);
+    });
+    const saveCall = calls.find((call) => call.url === '/api/coupons/auto/settings')!;
+    expect(saveCall.body).toMatchObject({
+      login_id: 'acc-1',
+      enabled: true,
+      clock: '23:59',
+      flow_cap_mb: 10240,
+      small_max_mb: 10240,
+      small_limit: 20,
+      large_limit: 20,
+      fee_amount: '0.01',
+      sms_timeout_seconds: 900,
+    });
   });
 });

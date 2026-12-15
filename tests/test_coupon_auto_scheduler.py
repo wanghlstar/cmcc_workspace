@@ -391,7 +391,7 @@ class CouponAutoRunTests(unittest.TestCase):
         self.assertEqual(len(notifier.texts), 1)
         self.assertEqual(notifier.texts[0][0], 'acc-1'[-4:])
         self.assertEqual(notifier.texts[0][3], 100)
-        self.assertEqual(notifier.texts[0][4], 1024)
+        self.assertEqual(notifier.texts[0][4], 500)
         self.assertEqual(notifier.texts[0][5], '2026-12-14 08:05:00')
         self.assertEqual(len(notifier.sent), 1)
         self.assertEqual(notifier.sent[0][0], scheduler.data['wecom_url'])
@@ -886,7 +886,7 @@ class CouponAutoRunTests(unittest.TestCase):
         class FeeUses(FakeUses):
             def query(self, login_id, **kwargs):
                 return {'items': [
-                    {'id': 'f' * 24, 'name': '1元话费券', 'category': 'fee',
+                    {'id': 'f' * 24, 'name': '1元话费兑换券', 'category': 'fee',
                      'use_kind': 'exchange', 'status': 'available', 'amount': '1'},
                 ], 'has_more': False}
 
@@ -953,7 +953,7 @@ class CouponAutoRunTests(unittest.TestCase):
             def reconcile_unknown(self, login_id, coupon_id):
                 self.reconciled.append((login_id, coupon_id))
                 return {'state': 'accepted', 'message': '已使用',
-                        'coupon': {'id': coupon_id, 'name': '1元话费券', 'category': 'fee',
+                        'coupon': {'id': coupon_id, 'name': '1元话费兑换券', 'category': 'fee',
                                    'use_kind': 'exchange', 'amount': '1', 'unit': '元'}}
 
         uses = ReconcileUses()
@@ -973,7 +973,7 @@ class CouponAutoRunTests(unittest.TestCase):
         self.assertEqual(state['large_count'], 0)
         self.assertEqual(len(state['history']), 1)
         self.assertEqual(state['history'][0]['coupon_id'], 'f' * 24)
-        self.assertEqual(state['history'][0]['name'], '1元话费券')
+        self.assertEqual(state['history'][0]['name'], '1元话费兑换券')
         self.assertEqual(state['history'][0]['status'], 'success')
         self.assertIsNone(state['history'][0]['amount'])
 
@@ -1393,6 +1393,7 @@ class CouponAutoHardeningTests(unittest.TestCase):
         )
         scheduler.save_settings('acc-1', {
             'enabled': True, 'low_flow_enabled': True, 'flow_enabled': True,
+            'low_flow_clock_1': '07:10', 'low_flow_clock_2': '12:10',
         })
 
         result = scheduler.run_account('acc-1', source='low_flow', low_flow_clock='07:10')
@@ -1416,6 +1417,7 @@ class CouponAutoHardeningTests(unittest.TestCase):
                 )
                 scheduler.save_settings('acc-1', {
                     'enabled': True, 'low_flow_enabled': True,
+                    'low_flow_clock_1': '07:10', 'low_flow_clock_2': '12:10',
                 })
 
                 result = scheduler.run_account(
@@ -1438,6 +1440,7 @@ class CouponAutoHardeningTests(unittest.TestCase):
         )
         scheduler.save_settings('acc-1', {
             'enabled': True, 'low_flow_enabled': True,
+            'low_flow_clock_1': '07:10', 'low_flow_clock_2': '12:10',
         })
 
         result = scheduler.run_account('acc-1', source='low_flow', low_flow_clock='07:10')
@@ -1478,6 +1481,7 @@ class CouponAutoHardeningTests(unittest.TestCase):
             'enabled': True, 'low_flow_enabled': True, 'flow_cap_mb': 10240,
             'small_max_mb': 100, 'small_limit': 20, 'large_limit': 20,
             'low_flow_max_coupons': 2,
+            'low_flow_clock_1': '07:10', 'low_flow_clock_2': '12:10',
         })
 
         result = scheduler.run_account('acc-1', source='low_flow', low_flow_clock='07:10')
@@ -1496,6 +1500,7 @@ class CouponAutoHardeningTests(unittest.TestCase):
             'enabled': True, 'low_flow_enabled': True, 'flow_cap_mb': 10240,
             'small_max_mb': 100, 'small_limit': 20, 'large_limit': 20,
             'low_flow_max_coupons': 2,
+            'low_flow_clock_1': '07:10', 'low_flow_clock_2': '12:10',
         })
 
         result = scheduler.run_account('acc-1', source='low_flow', low_flow_clock='07:10')
@@ -1602,7 +1607,7 @@ class CouponAutoHardeningTests(unittest.TestCase):
                     {'id': 'a' * 24, 'name': '100MB流量日包券', 'category': 'flow',
                      'use_kind': 'flow', 'status': 'available', 'amount': '100',
                      'unit': 'MB'},
-                    {'id': 'f' * 24, 'name': '1元话费券', 'category': 'fee',
+                    {'id': 'f' * 24, 'name': '1元话费兑换券', 'category': 'fee',
                      'use_kind': 'exchange', 'status': 'available', 'amount': '1'},
                 ], 'has_more': False}
 
@@ -1639,7 +1644,7 @@ class CouponAutoHardeningTests(unittest.TestCase):
                     {'id': 'a' * 24, 'name': '100MB流量日包券', 'category': 'flow',
                      'use_kind': 'flow', 'status': 'available', 'amount': '100',
                      'unit': 'MB'},
-                    {'id': 'f' * 24, 'name': '1元话费券', 'category': 'fee',
+                    {'id': 'f' * 24, 'name': '1元话费兑换券', 'category': 'fee',
                      'use_kind': 'exchange', 'status': 'available', 'amount': '1'},
                 ], 'has_more': False}
 
@@ -1677,6 +1682,7 @@ class CouponAutoHardeningTests(unittest.TestCase):
         )
         scheduler.save_settings('acc-1', {
             'enabled': True, 'low_flow_enabled': True, 'clock': '23:59',
+            'low_flow_clock_1': '07:10', 'low_flow_clock_2': '12:10',
         })
         state = scheduler._state('acc-1', reset=False)
         state.update(date='2026-12-14', low_flow_date='', flow_used_mb=500,
@@ -1720,7 +1726,7 @@ class CouponAutoHardeningTests(unittest.TestCase):
                     {'id': 'a' * 24, 'name': '100MB流量日包券', 'category': 'flow',
                      'use_kind': 'flow', 'status': 'available', 'amount': '100',
                      'unit': 'MB'},
-                    {'id': 'f' * 24, 'name': '1元话费券', 'category': 'fee',
+                    {'id': 'f' * 24, 'name': '1元话费兑换券', 'category': 'fee',
                      'use_kind': 'exchange', 'status': 'available', 'amount': '1'},
                 ], 'has_more': False}
 

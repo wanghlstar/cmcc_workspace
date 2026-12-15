@@ -31,7 +31,7 @@ STOP_ERROR_CODES = frozenset((
 STATE_DEFAULTS = {
     'date': '', 'flow_used_mb': 0, 'small_count': 0, 'large_count': 0,
     'last_run_at': None, 'last_source': '', 'status': 'idle', 'message': '',
-    'last_failure': None, 'history': [], 'unknown': [], 'in_flight': '', 'schedule_date': '',
+    'last_failure': None, 'progress': [], 'history': [], 'unknown': [], 'in_flight': '', 'schedule_date': '',
     'schedule_retry_at': '', 'low_flow_date': '', 'low_flow_done': [],
     'low_flow_pending_at': '', 'low_flow_pending_clock': '',
 }
@@ -180,6 +180,13 @@ class CouponAutoScheduler:
                 )
             return state
 
+    def _progress(self, login_id, text, tone='info'):
+        state = self._state(login_id, reset=False)
+        events = state.setdefault('progress', [])
+        events.append({'at': self.now().isoformat(), 'text': text, 'tone': tone})
+        del events[:-50]
+        self._save()
+
     def _save(self, data=None, *, force=False):
         with self.lock:
             if self.quit.is_set() and not force:
@@ -252,6 +259,12 @@ class CouponAutoScheduler:
                 record_state.setdefault(key, deepcopy(value))
             record_state['status'] = 'queued'
             record_state['message'] = '等待执行'
+            queued_progress = [{
+                'at': self.now().isoformat(),
+                'text': '已提交执行，等待调度…',
+                'tone': 'info',
+            }]
+            record_state['progress'] = queued_progress
             if not self._save(data):
                 return {'state': 'stopped'}
             if login_id not in self.queue:
@@ -259,6 +272,7 @@ class CouponAutoScheduler:
             live_state = self._state(login_id, reset=False)
             live_state['status'] = 'queued'
             live_state['message'] = '等待执行'
+            live_state['progress'] = queued_progress
         return {'state': 'queued'}
 
     def tick(self):
@@ -499,6 +513,13 @@ class CouponAutoScheduler:
             state['status'] = 'running'
             state['message'] = ''
             state['last_failure'] = None
+            state['progress'] = []
+            source_label = {'manual': '手动', 'schedule': '定时', 'low_flow': '低余量'}.get(source, source)
+            state['progress'].append({
+                'at': self.now().isoformat(),
+                'text': f'开始执行自动兑换（{source_label}）',
+                'tone': 'info',
+            })
             self._save()
             if self.quit.is_set():
                 return {'state': 'stopped'}
@@ -525,7 +546,7 @@ class CouponAutoScheduler:
                         if source == 'low_flow':
                             state['status'] = 'idle'
                             state['message'] = message
-                            self._save()
+                            self._progress(login_id, message, 'info')
                             return {'state': 'idle'}
                         flow_blocked = True
                         flow_block_message = message
@@ -535,7 +556,7 @@ class CouponAutoScheduler:
                         if source == 'low_flow':
                             state['status'] = 'idle'
                             state['message'] = message
-                            self._save()
+                            self._progress(login_id, message, 'info')
                             return {'state': 'idle'}
                         flow_blocked = True
                         flow_block_message = message
@@ -644,7 +665,7 @@ class CouponAutoScheduler:
                 else:
                     stopped = True
             if (not stopped and not halted and source != 'low_flow'
-                    and settings['fee_enabled'] and settings['fee_amount']):
+                    and settings['fee_enabled']):
                 for item in fee_coupons(items, settings['fee_amount']):
                     if self.quit.is_set():
                         return {'state': 'stopped'}
@@ -670,8 +691,11 @@ class CouponAutoScheduler:
             elif halted:
                 state['status'] = 'idle'
                 state['message'] = f'已停止本次：{halt_reason}' if halt_reason else '已停止本次'
+                self._progress(login_id, state['message'], 'warning')
             else:
                 state['status'] = 'idle'
+                if not state.get('message'):
+                    state['message'] = '本次执行完成'
             return {'state': state['status']}
         finally:
             with self.lock:
@@ -716,6 +740,7 @@ class CouponAutoScheduler:
         if not self._save():
             state['in_flight'] = ''
             return 'stop'
+        self._progress(login_id, f'核对卡券与用券条件：{item.get("name", "")}')
         operation_id = None
         confirmed = False
         stage = 'prepare'
@@ -754,10 +779,12 @@ class CouponAutoScheduler:
                 requires_sms = prepared.get('requires_sms')
                 code = ''
                 if requires_sms:
+                    self._progress(login_id, '正在发送短信验证码…')
                     self._wait_sms_cooldown()
                     stage = 'sms'
                     self.coupon_uses.sms(operation_id)
                     self.last_sms_at = time.monotonic()
+                    self._progress(login_id, '验证码已发送，正在等待短信转发…')
                     code = self._wait_for_sms(
                         operation_id, self.settings(login_id)['sms_timeout_seconds'])
                     if code is None:
@@ -770,7 +797,10 @@ class CouponAutoScheduler:
                 if self.quit.is_set():
                     self.coupon_uses.abandon(operation_id)
                     return 'stop'
+                if requires_sms:
+                    self._progress(login_id, '已收到短信验证码，开始自动提交…')
                 stage = 'confirm'
+                self._progress(login_id, '正在完成官方风控校验并提交兑换…')
                 confirm = (getattr(self.coupon_uses, 'auto_confirm', None)
                            or self.coupon_uses.confirm)
                 confirmed = True
@@ -840,7 +870,7 @@ class CouponAutoScheduler:
             'amount': amount, 'status': 'success',
             'at': self.now().isoformat(),
         })
-        self._save()
+        self._progress(login_id, f'兑换成功：{item.get("name", "")}', 'success')
         with self.lock:
             wecom_url = self.data.get('wecom_url')
         if self.notifier and wecom_url and not self.quit.is_set():
@@ -865,7 +895,7 @@ class CouponAutoScheduler:
             'coupon_id': item['id'], 'name': item.get('name', ''),
             'status': 'skipped', 'reason': reason, 'at': self.now().isoformat(),
         })
-        self._save()
+        self._progress(login_id, f'已跳过：{item.get("name", "")}（{reason}）', 'warning')
 
     def _stop(self, login_id, item, message, *, stage='', code=''):
         state = self._state(login_id, reset=False)
@@ -880,4 +910,4 @@ class CouponAutoScheduler:
             message = f'{message}（{" · ".join(value for value in (stage, name) if value)}）'
         state['status'] = 'failed'
         state['message'] = message
-        self._save()
+        self._progress(login_id, f'执行失败：{message}', 'error')

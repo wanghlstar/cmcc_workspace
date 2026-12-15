@@ -126,6 +126,7 @@ export interface CouponAutoState {
   in_flight: string;
   schedule_date: string;
   history: Array<Record<string, unknown>>;
+  progress?: Array<{ at?: string; text: string; tone?: string }>;
 }
 
 export interface CouponAutoResponse {

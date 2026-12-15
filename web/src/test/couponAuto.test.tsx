@@ -224,7 +224,7 @@ describe('CouponAutoPanel', () => {
     expect(screen.getByLabelText('小流量阈值(MB)')).toHaveValue('200');
     expect(screen.getByLabelText('小流量张数')).toHaveValue('3');
     expect(screen.getByLabelText('大流量张数')).toHaveValue('2');
-    expect(screen.getByLabelText('话费面额')).toHaveValue('20');
+    expect(screen.getByLabelText('话费兑换券面额')).toHaveValue('20');
     expect(screen.getByLabelText('短信超时(秒)')).toHaveValue('90');
     expect(screen.getByText(/今日流量：40 \/ 800 MB/)).toBeInTheDocument();
     expect(screen.getByText(/今日小流量：0 张/)).toBeInTheDocument();
@@ -245,7 +245,7 @@ describe('CouponAutoPanel', () => {
     expect(screen.getByText(/今日流量：12\.5 \/ 500 MB/)).toBeInTheDocument();
     expect(screen.getByText(/今日小流量：1 张/)).toBeInTheDocument();
     expect(screen.getByText(/今日大流量：0 张/)).toBeInTheDocument();
-    expect(screen.getByText(/状态：success/)).toBeInTheDocument();
+    expect(screen.getByText(/状态：成功/)).toBeInTheDocument();
     expect(screen.getByText(/已执行/)).toBeInTheDocument();
     expect(screen.getByText(/最近执行：2026-12-15 08:00:05/)).toBeInTheDocument();
     expect(screen.getByText(/自动兑换完成/)).toBeInTheDocument();
@@ -426,7 +426,7 @@ describe('CouponAutoPanel', () => {
     expect(calls.filter((call) => call.url === '/api/coupons/auto/run')).toHaveLength(1);
     const getsAfterRun = autoGets;
     expect(getsAfterRun).toBe(2);
-    expect(screen.getByText(/状态：running/)).toBeInTheDocument();
+    expect(screen.getByText(/状态：执行中/)).toBeInTheDocument();
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3000);
@@ -471,7 +471,7 @@ describe('CouponAutoPanel', () => {
     });
     expect(calls.filter((call) => call.url === '/api/coupons/auto/run')).toHaveLength(1);
     expect(autoGets).toBe(2);
-    expect(screen.getByText(/状态：queued/)).toBeInTheDocument();
+    expect(screen.getByText(/状态：排队中/)).toBeInTheDocument();
 
     phase = 'running';
     await act(async () => {
@@ -479,7 +479,7 @@ describe('CouponAutoPanel', () => {
       await flushPromises();
     });
     expect(autoGets).toBe(3);
-    expect(screen.getByText(/状态：running/)).toBeInTheDocument();
+    expect(screen.getByText(/状态：执行中/)).toBeInTheDocument();
 
     phase = 'success';
     await act(async () => {
@@ -487,7 +487,7 @@ describe('CouponAutoPanel', () => {
       await flushPromises();
     });
     expect(autoGets).toBe(4);
-    expect(screen.getByText(/状态：success/)).toBeInTheDocument();
+    expect(screen.getByText(/状态：成功/)).toBeInTheDocument();
     expect(screen.getByText(/手动执行完成/)).toBeInTheDocument();
 
     await act(async () => {
@@ -658,9 +658,9 @@ describe('CouponAutoPanel', () => {
 
     fireEvent.change(smallMax, { target: { value: '100' } });
     fireEvent.blur(smallMax);
-    fireEvent.change(screen.getByLabelText('话费面额'), { target: { value: '1.2.3' } });
+    fireEvent.change(screen.getByLabelText('话费兑换券面额'), { target: { value: '1.2.3' } });
     fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
-    expect(await screen.findByText('话费面额格式无效')).toBeInTheDocument();
+    expect(await screen.findByText('话费兑换券面额格式无效')).toBeInTheDocument();
     expect(settingsPosts).toBe(0);
   });
 
@@ -693,7 +693,7 @@ describe('CouponAutoPanel', () => {
     await setNumber('大流量张数', 20);
     await setNumber('短信超时(秒)', 900);
     fireEvent.change(screen.getByLabelText('执行时间'), { target: { value: '23:59' } });
-    fireEvent.change(screen.getByLabelText('话费面额'), { target: { value: '0.01' } });
+    fireEvent.change(screen.getByLabelText('话费兑换券面额'), { target: { value: '0.01' } });
     fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
 
     await waitFor(() => {

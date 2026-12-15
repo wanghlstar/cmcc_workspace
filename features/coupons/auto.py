@@ -10,20 +10,20 @@ import re
 
 DEFAULT_SETTINGS = {
     'enabled': False,
-    'clock': '08:05',
+    'clock': '07:30',
     'flow_enabled': True,
     'fee_enabled': True,
     'low_flow_enabled': False,
     'low_flow_threshold_mb': 200,
-    'low_flow_clock_1': '07:10',
-    'low_flow_clock_2': '12:10',
-    'low_flow_max_coupons': 2,
-    'flow_cap_mb': 1024,
+    'low_flow_clock_1': '09:10',
+    'low_flow_clock_2': '13:10',
+    'low_flow_max_coupons': 1,
+    'flow_cap_mb': 500,
     'small_max_mb': 100,
     'small_limit': 2,
     'large_limit': 1,
     'fee_amount': '',
-    'sms_timeout_seconds': 480,
+    'sms_timeout_seconds': 280,
 }
 
 FLOW_KINDS = frozenset(('flow', 'rights'))
@@ -119,16 +119,19 @@ def pick_flow_coupon(items, settings, state, excluded=None):
 
 
 def fee_coupons(items, target):
-    try:
-        target = Decimal(str(target))
-    except InvalidOperation:
-        return []
+    text = '' if target is None else str(target).strip()
+    wanted = None
+    if text:
+        try:
+            wanted = Decimal(text)
+        except InvalidOperation:
+            return []
     rows = [
         item for item in items
         if item.get('status') == 'available'
         and item.get('category') == 'fee'
-        and item.get('use_kind') == 'exchange'
-        and _fee_amount(item) == target
+        and '话费兑换券' in str(item.get('name') or '')
+        and (wanted is None or _fee_amount(item) == wanted)
     ]
     return sorted(rows, key=_expiry)
 

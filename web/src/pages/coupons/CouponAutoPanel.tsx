@@ -8,6 +8,8 @@ import {
 } from '../../api/coupons';
 import type { CouponAutoResponse } from '../../api/coupons';
 import type { AccountPublic } from '../../api/types';
+import { CouponProgressConsole } from './CouponProgressConsole';
+import type { CouponProgressEvent } from './couponFlowHelpers';
 
 const { Text } = Typography;
 
@@ -29,6 +31,28 @@ function numberValue(value: number | string | null): number | null {
 
 const AUTO_CLOCK_PATTERN = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
 const AUTO_FEE_PATTERN = /^[0-9]+(?:\.[0-9]+)?$/;
+const AUTO_STATUS_LABELS: Record<string, string> = {
+  idle: '空闲',
+  queued: '排队中',
+  running: '执行中',
+  failed: '失败',
+  success: '成功',
+  interrupted: '已中断',
+  stopped: '已停止',
+};
+
+function formatHistoryLine(item: Record<string, unknown>): string {
+  const at = typeof item.at === 'string'
+    ? item.at.replace('T', ' ').slice(0, 19)
+    : typeof item.time === 'string'
+      ? item.time
+      : '';
+  const name = typeof item.name === 'string' ? item.name : '';
+  const status = item.status === 'success' ? '成功' : item.status === 'skipped' ? '跳过' : String(item.status ?? '');
+  const reason = typeof item.reason === 'string' && item.reason ? `（${item.reason}）` : '';
+  const message = typeof item.message === 'string' ? item.message : '';
+  return [at, name, message || `${status}${reason}`].filter(Boolean).join(' · ');
+}
 
 interface CouponAutoSettingsInput {
   enabled: boolean;
@@ -121,7 +145,7 @@ function validateAutoSettings(
     return { error: '小流量阈值不能大于流量上限' };
   }
   if (feeAmount && (!AUTO_FEE_PATTERN.test(feeAmount) || Number(feeAmount) <= 0)) {
-    return { error: '话费面额格式无效' };
+    return { error: '话费兑换券面额格式无效' };
   }
   return {
     payload: {
@@ -166,6 +190,7 @@ export function CouponAutoPanel({ open, accounts, onClose }: CouponAutoPanelProp
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState(false);
+  const [progressOpen, setProgressOpen] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -314,6 +339,7 @@ export function CouponAutoPanel({ open, accounts, onClose }: CouponAutoPanelProp
   const handleRun = async () => {
     const loginId = selectedLoginId;
     if (!loginId) return;
+    setProgressOpen(true);
     setRunning(true);
     setError('');
     setNotice('');
@@ -381,8 +407,16 @@ export function CouponAutoPanel({ open, accounts, onClose }: CouponAutoPanelProp
   const selectedEntry = selectedLoginId ? autoData?.accounts[selectedLoginId] : undefined;
   const state = selectedEntry?.state;
   const wecom = autoData?.wecom;
+  const selectedAccount = accounts.find((account) => account.id === selectedLoginId);
+  const progressEvents: CouponProgressEvent[] = (state?.progress ?? []).map((item, index) => ({
+    id: index,
+    text: item.text,
+    tone: item.tone === 'success' ? 'ok' : item.tone === 'error' ? 'bad' : 'info',
+  }));
+  const statusLabel = AUTO_STATUS_LABELS[state?.status ?? ''] ?? state?.status ?? '未知';
 
   return (
+    <>
     <Modal
       open={open}
       title="自动兑换"
@@ -564,12 +598,16 @@ export function CouponAutoPanel({ open, accounts, onClose }: CouponAutoPanelProp
                 />
               </div>
               <div>
-                <Text style={{ display: 'block', marginBottom: 4 }}>话费面额</Text>
+                <Text style={{ display: 'block', marginBottom: 4 }}>话费兑换券面额（留空=全部）</Text>
                 <Input
-                  aria-label="话费面额"
+                  aria-label="话费兑换券面额"
+                  placeholder="留空兑换所有话费兑换券"
                   value={feeAmount}
                   onChange={(event) => setFeeAmount(event.target.value)}
                 />
+                <Text type="secondary" style={{ display: 'block', fontSize: 12 }}>
+                  留空只兑换名称含“话费兑换券”的券，忽略满减/加赠。
+                </Text>
               </div>
               <div>
                 <Text style={{ display: 'block', marginBottom: 4 }}>短信超时（秒）</Text>
@@ -606,8 +644,10 @@ export function CouponAutoPanel({ open, accounts, onClose }: CouponAutoPanelProp
               <Text style={{ display: 'block' }}>
                 今日大流量：{state?.large_count ?? 0} 张
               </Text>
-              <Text style={{ display: 'block' }}>状态：{state?.status ?? 'unknown'}</Text>
-              <Text style={{ display: 'block' }}>{state?.message || '暂无执行结果'}</Text>
+              <Text style={{ display: 'block' }}>状态：{statusLabel}</Text>
+              <Text style={{ display: 'block' }}>
+                {state?.message || (state?.status === 'idle' ? '当前空闲，等待执行' : '')}
+              </Text>
               <Text style={{ display: 'block' }}>
                 最近执行：{state?.last_run_at || '—'}
               </Text>
@@ -619,14 +659,14 @@ export function CouponAutoPanel({ open, accounts, onClose }: CouponAutoPanelProp
               </Text>
               {state && state.history.length > 0 ? (
                 <Flex vertical gap={2}>
-                  {state.history.slice(-5).map((item, index) => (
-                    <Text key={index} style={{ fontSize: 12 }}>
-                      {Object.values(item)
-                        .filter((value) => value !== null && value !== undefined && value !== '')
-                        .map((value) => String(value))
-                        .join(' · ')}
-                    </Text>
-                  ))}
+                  {state.history
+                    .slice(-5)
+                    .reverse()
+                    .map((item, index) => (
+                      <Text key={index} style={{ fontSize: 12 }}>
+                        {formatHistoryLine(item)}
+                      </Text>
+                    ))}
                 </Flex>
               ) : (
                 <Text type="secondary">暂无记录</Text>
@@ -657,5 +697,13 @@ export function CouponAutoPanel({ open, accounts, onClose }: CouponAutoPanelProp
         </div>
       </Flex>
     </Modal>
+    {open && progressOpen && progressEvents.length > 0 && (
+      <CouponProgressConsole
+        title={`${selectedAccount?.name || '自动兑换'} · 自动兑换进度`}
+        events={progressEvents}
+        onClose={() => setProgressOpen(false)}
+      />
+    )}
+    </>
   );
 }

@@ -68,10 +68,11 @@ class CouponAutoRulesTests(unittest.TestCase):
             item(id='a' * 24, amount='200', expires_at='2026-12-20T10:00:00+08:00'),
             item(id='b' * 24, amount='100', expires_at='2026-12-21T10:00:00+08:00'),
         ]
+        settings = {**DEFAULT_SETTINGS, 'flow_cap_mb': 1024}
         state = {'flow_used_mb': 900, 'small_count': 0, 'large_count': 0}
-        self.assertEqual(pick_flow_coupon(items, DEFAULT_SETTINGS, state)['id'], 'b' * 24)
+        self.assertEqual(pick_flow_coupon(items, settings, state)['id'], 'b' * 24)
         state = {'flow_used_mb': 800, 'small_count': 2, 'large_count': 0}
-        self.assertEqual(pick_flow_coupon(items, DEFAULT_SETTINGS, state)['id'], 'a' * 24)
+        self.assertEqual(pick_flow_coupon(items, settings, state)['id'], 'a' * 24)
 
     def test_rights_use_kind_participates(self):
         items = [item(id='a' * 24, use_kind='rights', amount='100')]
@@ -95,29 +96,34 @@ class CouponAutoRulesTests(unittest.TestCase):
 
     def test_fee_only_matches_exact_exchange_face_value(self):
         items = [
-            item(id='a' * 24, category='fee', use_kind='exchange', amount='2', unit='元'),
-            item(id='b' * 24, category='fee', use_kind='exchange', amount='3', unit='元'),
-            item(id='c' * 24, category='fee', use_kind='recharge', amount='2', unit='元'),
+            item(id='a' * 24, name='2元话费兑换券', category='fee', use_kind='exchange', amount='2', unit='元'),
+            item(id='b' * 24, name='3元话费兑换券', category='fee', use_kind='exchange', amount='3', unit='元'),
+            item(id='c' * 24, name='2元话费满减券', category='fee', use_kind='recharge', amount='2', unit='元'),
         ]
         self.assertEqual([row['id'] for row in fee_coupons(items, Decimal('2'))], ['a' * 24])
 
-    def test_fee_blank_target_returns_empty(self):
+    def test_fee_blank_target_matches_all_exchange_coupons(self):
         items = [
-            item(id='a' * 24, category='fee', use_kind='exchange', amount='2', unit='元'),
+            item(id='a' * 24, name='2元话费兑换券', category='fee', use_kind='exchange', amount='2', unit='元',
+                 expires_at='2026-12-20T10:00:00+08:00'),
+            item(id='b' * 24, name='1元话费满减券', category='fee', use_kind='recharge', amount='1', unit='元',
+                 expires_at='2026-12-19T10:00:00+08:00'),
+            item(id='c' * 24, name='3元话费兑换券', category='fee', use_kind='exchange', amount='3', unit='元',
+                 expires_at='2026-12-21T10:00:00+08:00'),
         ]
-        self.assertEqual(fee_coupons(items, ''), [])
+        self.assertEqual([row['id'] for row in fee_coupons(items, '')], ['a' * 24, 'c' * 24])
 
     def test_fee_order_is_by_expiry(self):
         items = [
-            item(id='b' * 24, category='fee', use_kind='exchange', amount='2', unit='元',
+            item(id='b' * 24, name='2元话费兑换券', category='fee', use_kind='exchange', amount='2', unit='元',
                  expires_at='2026-12-25T10:00:00+08:00'),
-            item(id='a' * 24, category='fee', use_kind='exchange', amount='2', unit='元',
+            item(id='a' * 24, name='2元话费兑换券', category='fee', use_kind='exchange', amount='2', unit='元',
                  expires_at='2026-12-20T10:00:00+08:00'),
         ]
         self.assertEqual([row['id'] for row in fee_coupons(items, '2')], ['a' * 24, 'b' * 24])
 
     def test_fee_decimal_equality_ignores_trailing_zeros(self):
         items = [
-            item(id='a' * 24, category='fee', use_kind='exchange', amount='2.00', unit='元'),
+            item(id='a' * 24, name='2元话费兑换券', category='fee', use_kind='exchange', amount='2.00', unit='元'),
         ]
         self.assertEqual([row['id'] for row in fee_coupons(items, '2')], ['a' * 24])

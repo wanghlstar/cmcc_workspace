@@ -363,6 +363,45 @@ class CouponAutoScheduler:
             self._save()
             if self.quit.is_set():
                 return {'state': 'stopped'}
+            reconciled_success = set()
+            reconcile = getattr(self.coupon_uses, 'reconcile_unknown', None)
+            if callable(reconcile):
+                for coupon_id in list(state.get('unknown', [])):
+                    if self.quit.is_set():
+                        return {'state': 'stopped'}
+                    try:
+                        outcome = reconcile(login_id, coupon_id)
+                    except CouponError as error:
+                        message = (f'{error} ({error.code})'
+                                   if error.code in STOP_ERROR_CODES else str(error))
+                        self._query_failed(login_id, source, message)
+                        return {'state': 'failed'}
+                    except Exception:
+                        logging.getLogger(__name__).exception('卡券自动兑换未知结果核实失败')
+                        self._query_failed(login_id, source, '核实卡券结果失败，请稍后重试')
+                        return {'state': 'failed'}
+                    if self.quit.is_set():
+                        return {'state': 'stopped'}
+                    if not isinstance(outcome, dict) or outcome.get('state') != 'accepted':
+                        continue
+                    coupon = outcome.get('coupon')
+                    if not isinstance(coupon, dict):
+                        coupon = {'id': coupon_id, 'name': '结果未知卡券',
+                                  'category': '', 'amount': '', 'unit': ''}
+                    state['unknown'] = [value for value in state.get('unknown', [])
+                                        if value != coupon_id]
+                    reconciled_success.add(coupon_id)
+                    if coupon.get('category') == 'flow' or coupon.get('use_kind') in ('flow', 'rights'):
+                        amount = flow_amount_mb(coupon)
+                        if amount is not None:
+                            state['flow_used_mb'] += amount
+                            if amount <= settings['small_max_mb']:
+                                state['small_count'] += 1
+                            else:
+                                state['large_count'] += 1
+                        self._record_success(login_id, coupon, amount)
+                    else:
+                        self._record_success(login_id, coupon, None)
             try:
                 items = self._query_all(login_id)
             except CouponError as error:
@@ -377,7 +416,7 @@ class CouponAutoScheduler:
             if self.quit.is_set():
                 return {'state': 'stopped'}
             stopped = False
-            attempted = set()
+            attempted = set(reconciled_success)
             while not stopped:
                 if self.quit.is_set():
                     return {'state': 'stopped'}
@@ -403,7 +442,7 @@ class CouponAutoScheduler:
                 for item in fee_coupons(items, settings['fee_amount']):
                     if self.quit.is_set():
                         return {'state': 'stopped'}
-                    if item['id'] in state['unknown']:
+                    if item['id'] in state['unknown'] or item['id'] in reconciled_success:
                         continue
                     outcome = self._process_coupon(login_id, item)
                     if outcome == 'success':

@@ -323,6 +323,47 @@ class CouponUseTests(unittest.TestCase):
         prior=next(iter(self.storage.data.values()))['previous_attempts']
         self.assertEqual(prior[-1]['operation_id'],first['operation_id'])
 
+    def test_reconcile_unknown_confirms_official_used_coupon_without_resubmission(self):
+        self.env.flow()
+        self.env.row['smsCheck'] = '0'
+        preview = self.prepare()
+        self.env.final_response = {'retCode': '571001'}
+        self.assertEqual(self.confirm(preview['operation_id'])['state'], 'unknown')
+        self.assertEqual(len(self.env.final_calls), 1)
+        self.env.row['couponStatus'] = '10'
+        self.env.detail['couponStatus'] = '10'
+        result = self.manager.reconcile_unknown(LOGIN, self.env.coupon_id)
+        self.assertEqual(result['state'], 'accepted')
+        self.assertEqual(result['coupon']['id'], self.env.coupon_id)
+        self.assertEqual(result['coupon']['name'], self.env.row['stallName'])
+        self.assertEqual(len(self.env.final_calls), 1)
+        record = next(iter(self.storage.data.values()))
+        self.assertEqual(record['state'], 'accepted')
+        self.assertEqual(self.manager.data[next(iter(self.manager.data))]['state'], 'accepted')
+
+    def test_reconcile_unknown_keeps_unresolved_available_coupon_without_resubmission(self):
+        self.env.flow()
+        self.env.row['smsCheck'] = '0'
+        preview = self.prepare()
+        self.env.final_response = {'retCode': '571001'}
+        self.assertEqual(self.confirm(preview['operation_id'])['state'], 'unknown')
+        result = self.manager.reconcile_unknown(LOGIN, self.env.coupon_id)
+        self.assertEqual(result['state'], 'unconfirmed')
+        self.assertEqual(result['coupon']['id'], self.env.coupon_id)
+        self.assertEqual(len(self.env.final_calls), 1)
+        record = next(iter(self.storage.data.values()))
+        self.assertEqual(record['state'], 'unknown')
+
+    def test_reconcile_unknown_rejects_invalid_selection(self):
+        for login_id, coupon_id in ((None, 'a' * 24), ('', 'a' * 24), (LOGIN, None),
+                                    (LOGIN, 'not-a-coupon-id'), (LOGIN, 'g' * 24), (LOGIN, 'a' * 23)):
+            with self.subTest(login_id=login_id, coupon_id=coupon_id):
+                with self.assertRaises(CouponUseError) as caught:
+                    self.manager.reconcile_unknown(login_id, coupon_id)
+                self.assertEqual((caught.exception.code, caught.exception.status),
+                                 ('INVALID_SELECTION', 400))
+        self.assertEqual(self.env.final_calls, [])
+
     def test_used_records_resolve_uncertain_results_for_both_flow_and_fee_families(self):
         for family in ('flow','exchange'):
             with self.subTest(family=family):

@@ -770,6 +770,140 @@ class CouponAutoRunTests(unittest.TestCase):
         self.assertEqual(result, {'state': 'idle'})
         self.assertEqual(uses.calls, [])
 
+    def test_reconcile_unknown_flow_success_updates_quota_history_without_resubmitting(self):
+        class ReconcileUses(FakeUses):
+            def __init__(self):
+                super().__init__()
+                self.reconciled = []
+
+            def query(self, login_id, **kwargs):
+                return {'items': [
+                    {'id': 'c' * 24, 'name': '未知流量券', 'category': 'flow',
+                     'use_kind': 'flow', 'status': 'available', 'amount': '100', 'unit': 'MB'},
+                ], 'has_more': False}
+
+            def reconcile_unknown(self, login_id, coupon_id):
+                self.reconciled.append((login_id, coupon_id))
+                return {'state': 'accepted', 'message': '已使用',
+                        'coupon': {'id': coupon_id, 'name': '100MB流量日包券',
+                                   'category': 'flow', 'use_kind': 'flow',
+                                   'amount': '100', 'unit': 'MB'}}
+
+        uses = ReconcileUses()
+        scheduler = self._scheduler(uses)
+        state = scheduler._state('acc-1')
+        state['unknown'].append('c' * 24)
+        scheduler._save()
+
+        result = scheduler.run_account('acc-1')
+
+        self.assertEqual(result, {'state': 'idle'})
+        self.assertEqual(uses.reconciled, [('acc-1', 'c' * 24)])
+        self.assertEqual(uses.calls, [])
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['unknown'], [])
+        self.assertEqual(state['flow_used_mb'], 100)
+        self.assertEqual(state['small_count'], 1)
+        self.assertEqual(state['large_count'], 0)
+        self.assertEqual(len(state['history']), 1)
+        self.assertEqual(state['history'][0]['coupon_id'], 'c' * 24)
+        self.assertEqual(state['history'][0]['status'], 'success')
+        self.assertEqual(state['history'][0]['amount'], 100)
+
+    def test_reconcile_unknown_fee_success_records_history_without_quota(self):
+        class ReconcileUses(FakeUses):
+            def __init__(self):
+                super().__init__()
+                self.reconciled = []
+
+            def query(self, login_id, **kwargs):
+                return {'items': [], 'has_more': False}
+
+            def reconcile_unknown(self, login_id, coupon_id):
+                self.reconciled.append((login_id, coupon_id))
+                return {'state': 'accepted', 'message': '已使用',
+                        'coupon': {'id': coupon_id, 'name': '1元话费券', 'category': 'fee',
+                                   'use_kind': 'exchange', 'amount': '1', 'unit': '元'}}
+
+        uses = ReconcileUses()
+        scheduler = self._scheduler(uses)
+        scheduler._state('acc-1')['unknown'].append('f' * 24)
+        scheduler._save()
+
+        result = scheduler.run_account('acc-1')
+
+        self.assertEqual(result, {'state': 'idle'})
+        self.assertEqual(uses.reconciled, [('acc-1', 'f' * 24)])
+        self.assertEqual(uses.calls, [])
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['unknown'], [])
+        self.assertEqual(state['flow_used_mb'], 0)
+        self.assertEqual(state['small_count'], 0)
+        self.assertEqual(state['large_count'], 0)
+        self.assertEqual(len(state['history']), 1)
+        self.assertEqual(state['history'][0]['coupon_id'], 'f' * 24)
+        self.assertEqual(state['history'][0]['name'], '1元话费券')
+        self.assertEqual(state['history'][0]['status'], 'success')
+        self.assertIsNone(state['history'][0]['amount'])
+
+    def test_reconcile_unknown_unresolved_stays_excluded_and_not_submitted(self):
+        class ReconcileUses(FakeUses):
+            def __init__(self):
+                super().__init__()
+                self.reconciled = []
+
+            def reconcile_unknown(self, login_id, coupon_id):
+                self.reconciled.append((login_id, coupon_id))
+                return {'state': 'unconfirmed', 'message': '仍待核实',
+                        'coupon': {'id': coupon_id, 'name': '100MB流量日包券',
+                                   'category': 'flow', 'use_kind': 'flow',
+                                   'amount': '100', 'unit': 'MB', 'status': 'available'}}
+
+        uses = ReconcileUses()
+        scheduler = self._scheduler(uses)
+        scheduler._state('acc-1')['unknown'].append('a' * 24)
+        scheduler._save()
+
+        result = scheduler.run_account('acc-1')
+
+        self.assertEqual(result, {'state': 'idle'})
+        self.assertEqual(uses.reconciled, [('acc-1', 'a' * 24)])
+        self.assertEqual(uses.calls, [])
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['unknown'], ['a' * 24])
+        self.assertEqual(state['flow_used_mb'], 0)
+        self.assertEqual(state['history'], [])
+
+    def test_reconcile_unknown_failure_fails_run_and_preserves_unknown_without_query(self):
+        class ReconcileUses(FakeUses):
+            def __init__(self, error):
+                super().__init__()
+                self.error = error
+                self.query = mock.Mock(side_effect=AssertionError('query must not run'))
+
+            def reconcile_unknown(self, login_id, coupon_id):
+                raise self.error
+
+        for error in (CouponUseError('官方核实失败', 'UPSTREAM_NETWORK'),
+                      RuntimeError('unexpected failure')):
+            with self.subTest(error=type(error).__name__):
+                uses = ReconcileUses(error)
+                scheduler = self._scheduler(uses)
+                scheduler._state('acc-1')['unknown'].append('a' * 24)
+                scheduler._save()
+
+                result = scheduler.run_account('acc-1')
+
+                self.assertEqual(result, {'state': 'failed'})
+                uses.query.assert_not_called()
+                self.assertEqual(uses.calls, [])
+                state = scheduler._state('acc-1')
+                self.assertEqual(state['unknown'], ['a' * 24])
+                self.assertEqual(state['status'], 'failed')
+                self.assertEqual(state['flow_used_mb'], 0)
+                self.assertEqual(state['history'], [])
+                self.assertTrue(state['message'])
+
     def test_cap_quota_boundaries_prepare_never_called(self):
         class WatchingUses(FakeUses):
             def prepare(self, login_id, coupon_id):

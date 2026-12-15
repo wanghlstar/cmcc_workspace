@@ -424,6 +424,17 @@ class CouponUseManager(CouponOrdersMixin, CouponRedemptionMixin):
             raise CouponUseError('此卡券已提交，请到 APP 查看兑换或待支付订单；本程序不会重复提交。',
                                  'ALREADY_SUBMITTED', 409)
 
+    def reconcile_unknown(self, login_id, coupon_id):
+        if (not isinstance(login_id, str) or not login_id
+                or not isinstance(coupon_id, str) or not re.fullmatch(r'[0-9a-f]{24}', coupon_id)):
+            raise CouponUseError('请选择账号及卡券。', 'INVALID_SELECTION', 400)
+        key = hashlib.sha256(_json([login_id, coupon_id]).encode()).hexdigest()
+        with self.lock:
+            record = deepcopy(self.data.get(key))
+            if record is None:
+                record = {'state': 'unknown', 'operation_id': '', 'result': None}
+        return self._recheck_submission(login_id, coupon_id, key, record)
+
     def _recheck_submission(self, login_id, coupon_id, key, record):
         """Reconcile any coupon type through official records, without using it."""
         if record['state'] == 'submitted':
@@ -438,7 +449,8 @@ class CouponUseManager(CouponOrdersMixin, CouponRedemptionMixin):
                 if found is not None:
                     break
         if found is not None and found['status'] == 'used':
-            accepted = {'state':'accepted', 'message':'卡券已使用，已核实官方历史记录；不会重复兑换。'}
+            accepted = {'state':'accepted', 'message':'卡券已使用，已核实官方历史记录；不会重复兑换。',
+                        'coupon': found}
             with self.lock:
                 latest = self.data.get(key)
                 if latest and latest.get('operation_id') == record.get('operation_id'):

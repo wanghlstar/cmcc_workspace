@@ -114,9 +114,10 @@ export interface CouponAutoState {
   status: string;
   message: string;
   last_run_at?: string | null;
-  last_source?: string | null;
-  unknown?: number;
-  in_flight?: boolean;
+  last_source?: string;
+  unknown: string[];
+  in_flight: string;
+  schedule_date: string;
   history: Array<Record<string, unknown>>;
 }
 

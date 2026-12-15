@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceProviders } from '../core/providers';
+import type { CouponAutoResponse } from '../api/coupons';
 import type { AccountPublic } from '../api/types';
 import { CouponAutoPanel } from '../pages/coupons/CouponAutoPanel';
 
@@ -32,7 +33,7 @@ function makeSnapshot(options?: {
   wecom?: { configured: boolean; masked: string };
   status?: string;
   message?: string;
-}) {
+}): CouponAutoResponse {
   return {
     accounts: {
       'acc-1': {
@@ -56,8 +57,9 @@ function makeSnapshot(options?: {
           status: options?.status ?? 'success',
           message: options?.message ?? '已执行',
           history: [{ time: '2026-12-15 08:00:05', message: '自动兑换完成' }],
-          unknown: 0,
-          in_flight: false,
+          unknown: [],
+          in_flight: '',
+          schedule_date: '2026-12-15',
         },
       },
       'acc-2': {
@@ -77,12 +79,13 @@ function makeSnapshot(options?: {
           small_count: 0,
           large_count: 0,
           last_run_at: null,
-          last_source: null,
+          last_source: '',
           status: 'idle',
           message: '尚未执行',
           history: [],
-          unknown: 0,
-          in_flight: false,
+          unknown: [],
+          in_flight: '',
+          schedule_date: '2026-12-15',
         },
       },
     },

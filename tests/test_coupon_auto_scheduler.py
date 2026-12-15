@@ -617,3 +617,57 @@ class CouponAutoRunTests(unittest.TestCase):
             FakeUses(), storage=storage, now=lambda: now)._state('acc-1')
         self.assertEqual(persisted['unknown'], ['a' * 24])
         self.assertEqual(persisted['last_source'], 'schedule')
+
+    def test_stop_error_code_is_reported_in_message(self):
+        class LimitedUses(FakeUses):
+            def prepare(self, login_id, coupon_id):
+                self.calls.append(('prepare', coupon_id))
+                return {'operation_id': 'op-1', 'requires_sms': False}
+
+            def confirm(self, operation_id, sms_code=''):
+                self.calls.append(('confirm', operation_id, sms_code))
+                raise CouponUseError('请求频繁', 'RATE_LIMITED')
+
+        uses = LimitedUses()
+        scheduler = self._scheduler(uses)
+
+        result = scheduler.run_account('acc-1')
+
+        self.assertEqual(result, {'state': 'failed'})
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['status'], 'failed')
+        self.assertIn('RATE_LIMITED', state['message'])
+        self.assertEqual(state['unknown'], [])
+        self.assertEqual(state['history'], [])
+
+    def test_confirm_unknown_result_dict_marks_unknown_and_stops(self):
+        class PendingUses(FakeUses):
+            def prepare(self, login_id, coupon_id):
+                self.calls.append(('prepare', coupon_id))
+                return {'operation_id': 'op-1', 'requires_sms': False}
+
+            def confirm(self, operation_id, sms_code=''):
+                self.calls.append(('confirm', operation_id, sms_code))
+                return {'state': 'unknown', 'code': 'RESULT_PENDING',
+                        'message': '结果待核实'}
+
+        uses = PendingUses()
+        notifier = FakeNotifier()
+        scheduler = self._scheduler(uses, notifier=notifier)
+        scheduler.data['wecom_url'] = (
+            'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=k')
+
+        result = scheduler.run_account('acc-1')
+
+        self.assertEqual(result, {'state': 'failed'})
+        self.assertEqual(notifier.sent, [])
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['unknown'], ['a' * 24])
+        self.assertEqual(state['status'], 'failed')
+        self.assertEqual(state['history'], [])
+        self.assertEqual(state['flow_used_mb'], 0)
+
+        uses.calls.clear()
+        second = scheduler.run_account('acc-1')
+        self.assertEqual(second, {'state': 'idle'})
+        self.assertEqual(uses.calls, [])

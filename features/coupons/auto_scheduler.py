@@ -231,9 +231,11 @@ class CouponAutoScheduler:
             except CouponUseError as error:
                 if error.code in SKIP_ERROR_CODES:
                     return 'skip'
-                if error.code in STOP_ERROR_CODES and error.code == 'RESULT_UNKNOWN':
+                if error.code == 'RESULT_UNKNOWN':
                     state.setdefault('unknown', []).append(item['id'])
-                self._stop(login_id, item, str(error))
+                message = (f'{error} ({error.code})'
+                           if error.code in STOP_ERROR_CODES else str(error))
+                self._stop(login_id, item, message)
                 return 'stop'
             operation_id = prepared.get('operation_id')
             if not operation_id:
@@ -260,9 +262,11 @@ class CouponAutoScheduler:
                 if error.code in SKIP_ERROR_CODES:
                     self.coupon_uses.abandon(operation_id)
                     return 'skip'
-                if error.code in STOP_ERROR_CODES and error.code == 'RESULT_UNKNOWN':
+                if error.code == 'RESULT_UNKNOWN':
                     state.setdefault('unknown', []).append(item['id'])
-                self._stop(login_id, item, str(error))
+                message = (f'{error} ({error.code})'
+                           if error.code in STOP_ERROR_CODES else str(error))
+                self._stop(login_id, item, message)
                 return 'stop'
             state_value = result.get('state')
             if state_value == 'accepted':

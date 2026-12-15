@@ -35,8 +35,8 @@ class WeComNotifier:
         try:
             with self.session_factory() as session:
                 response = session.post(url, json={
-                    'msgtype': 'markdown',
-                    'markdown': {'content': content},
+                    'msgtype': 'markdown_v2',
+                    'markdown_v2': {'content': content},
                 }, timeout=10)
         except Exception:
             return {'ok': False, 'error': '企业微信推送请求失败'}

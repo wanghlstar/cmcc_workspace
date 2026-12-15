@@ -657,7 +657,7 @@ git commit -m "Harden automatic coupon redemption boundaries"
 
 测试：
 
-- 已配置 URL 时 POST `msgtype=markdown`
+- 已配置 URL 时 POST `msgtype=markdown_v2`
 - 返回 `errcode=0` 视为成功
 - HTTP 非 200 / `errcode != 0` 返回错误字符串
 - 消息不含验证码、完整手机号、webhook key
@@ -681,8 +681,8 @@ class WeComNotifier:
             return {'ok': False, 'error': '企业微信机器人地址未配置或格式无效'}
         with self.session_factory() as session:
             response = session.post(url, json={
-                'msgtype': 'markdown',
-                'markdown': {'content': content},
+                'msgtype': 'markdown_v2',
+                'markdown_v2': {'content': content},
             }, timeout=10)
         try:
             result = response.json()

@@ -90,7 +90,7 @@ class WeComNotifierTests(unittest.TestCase):
 
         return WeComNotifier(session_factory=factory), state
 
-    def test_send_posts_markdown_and_accepts_errcode_zero(self):
+    def test_send_posts_markdown_v2_and_accepts_errcode_zero(self):
         url = 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=secret-key'
         content = '**卡券自动兑换成功**\n> 卡券：100MB流量日包券'
         sessions = []
@@ -108,7 +108,7 @@ class WeComNotifierTests(unittest.TestCase):
         self.assertTrue(sessions[0].entered)
         self.assertTrue(sessions[0].exited)
         self.assertEqual(sessions[0].calls, [(url, {
-            'json': {'msgtype': 'markdown', 'markdown': {'content': content}},
+            'json': {'msgtype': 'markdown_v2', 'markdown_v2': {'content': content}},
             'timeout': 10,
         })])
 

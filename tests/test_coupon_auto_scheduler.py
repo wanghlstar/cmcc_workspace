@@ -1,13 +1,13 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from threading import Barrier, Event, Thread
 from unittest import mock
 import time
 import unittest
 
-from features.coupons._common import CouponUseError
+from features.coupons._common import CouponError, CouponUseError
 from features.coupons.auto import DEFAULT_SETTINGS
 from features.coupons.auto_scheduler import (
-    STATE_DEFAULTS, CouponAutoError, CouponAutoScheduler,
+    SCHEDULE_RETRY_SECONDS, STATE_DEFAULTS, CouponAutoError, CouponAutoScheduler,
 )
 from recharge.cmcc import SHANGHAI
 from tests.test_coupon_reminders import Storage
@@ -388,6 +388,90 @@ class CouponAutoRunTests(unittest.TestCase):
 
         self.assertEqual(result, {'state': 'busy', 'message': '账号正在其他用券流程中'})
         uses.query.assert_not_called()
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['status'], 'failed')
+        self.assertEqual(state['message'], '账号正在其他用券流程中')
+
+    def test_scheduled_busy_sets_retry_without_consuming_schedule_date(self):
+        now = [datetime(2026, 12, 14, 8, 5, tzinfo=SHANGHAI)]
+        uses = FakeUses()
+        uses.busy_login = mock.Mock(return_value=True)
+        scheduler = CouponAutoScheduler(
+            uses, storage=Storage(), now=lambda: now[0], sleep=lambda _seconds: None)
+        scheduler.save_settings('acc-1', {'enabled': True, 'clock': '08:00'})
+
+        result = scheduler.tick()
+
+        self.assertEqual(result['state'], 'busy')
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['schedule_date'], '')
+        self.assertEqual(state['schedule_retry_at'],
+                         (now[0] + timedelta(seconds=SCHEDULE_RETRY_SECONDS)).isoformat())
+        self.assertEqual(state['message'], '账号正在其他用券流程中')
+        uses.busy_login.reset_mock()
+        now[0] += timedelta(seconds=SCHEDULE_RETRY_SECONDS - 1)
+        self.assertIsNone(scheduler.tick())
+        uses.busy_login.assert_not_called()
+        uses.busy_login = mock.Mock(return_value=False)
+        now[0] += timedelta(seconds=2)
+        self.assertEqual(scheduler.tick(), {'state': 'idle'})
+        uses.busy_login.assert_called_once()
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['schedule_date'], '2026-12-14')
+        self.assertEqual(state['schedule_retry_at'], '')
+
+    def test_scheduled_query_failure_clears_schedule_date_and_retries_after_delay(self):
+        now = [datetime(2026, 12, 14, 8, 5, tzinfo=SHANGHAI)]
+        uses = FakeUses()
+        uses.query = mock.Mock(side_effect=[
+            CouponError('请求频繁', 'RATE_LIMITED'),
+            {'items': [
+                {'id': 'a' * 24, 'name': '100MB流量日包券', 'category': 'flow',
+                 'use_kind': 'flow', 'status': 'available', 'amount': '100',
+                 'unit': 'MB'},
+            ], 'has_more': False},
+        ])
+        scheduler = CouponAutoScheduler(
+            uses, storage=Storage(), now=lambda: now[0], sleep=lambda _seconds: None)
+        scheduler.save_settings('acc-1', {'enabled': True, 'clock': '08:00'})
+
+        result = scheduler.tick()
+
+        self.assertEqual(result, {'state': 'failed'})
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['status'], 'failed')
+        self.assertIn('RATE_LIMITED', state['message'])
+        self.assertEqual(state['schedule_date'], '')
+        self.assertEqual(state['schedule_retry_at'],
+                         (now[0] + timedelta(seconds=SCHEDULE_RETRY_SECONDS)).isoformat())
+        self.assertEqual(uses.query.call_count, 1)
+        now[0] += timedelta(seconds=SCHEDULE_RETRY_SECONDS - 1)
+        self.assertIsNone(scheduler.tick())
+        self.assertEqual(uses.query.call_count, 1)
+        now[0] += timedelta(seconds=2)
+        self.assertEqual(scheduler.tick(), {'state': 'idle'})
+        self.assertEqual(uses.query.call_count, 2)
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['schedule_date'], '2026-12-14')
+        self.assertEqual(state['schedule_retry_at'], '')
+
+    def test_scheduled_query_unexpected_failure_records_failed_and_retries(self):
+        now = [datetime(2026, 12, 14, 8, 5, tzinfo=SHANGHAI)]
+        uses = FakeUses()
+        uses.query = mock.Mock(side_effect=RuntimeError('boom'))
+        scheduler = CouponAutoScheduler(
+            uses, storage=Storage(), now=lambda: now[0], sleep=lambda _seconds: None)
+        scheduler.save_settings('acc-1', {'enabled': True, 'clock': '08:00'})
+
+        result = scheduler.tick()
+
+        self.assertEqual(result, {'state': 'failed'})
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['status'], 'failed')
+        self.assertTrue(state['message'])
+        self.assertEqual(state['schedule_date'], '')
+        self.assertEqual(state['schedule_retry_at'],
+                         (now[0] + timedelta(seconds=SCHEDULE_RETRY_SECONDS)).isoformat())
 
     def test_prepare_verification_required_skips_and_continues(self):
         class TwoUses(FakeUses):
@@ -842,7 +926,7 @@ class CouponAutoHardeningTests(unittest.TestCase):
         now = lambda: datetime(2026, 12, 14, 8, 5, tzinfo=SHANGHAI)
         uses, storage = FakeUses(), FailOnce()
         uses.query = mock.Mock(side_effect=AssertionError('query must not run'))
-        uses.busy_login = mock.Mock(side_effect=AssertionError('busy must not run'))
+        uses.busy_login = mock.Mock(return_value=False)
         scheduler = CouponAutoScheduler(
             uses, storage=storage, now=now, sleep=lambda _seconds: None)
         scheduler.save_settings('acc-1', {'enabled': True, 'clock': '08:00'})
@@ -850,8 +934,10 @@ class CouponAutoHardeningTests(unittest.TestCase):
         with self.assertRaises(OSError):
             scheduler.run_account('acc-1', source='schedule')
         self.assertEqual(scheduler._state('acc-1')['schedule_date'], '')
+        self.assertEqual(scheduler._state('acc-1')['schedule_retry_at'], '')
         reloaded = CouponAutoScheduler(FakeUses(), storage=storage, now=now)
         self.assertEqual(reloaded._state('acc-1')['schedule_date'], '')
+        self.assertEqual(reloaded._state('acc-1')['schedule_retry_at'], '')
         self.assertEqual(uses.calls, [])
 
     def test_malformed_persisted_settings_set_load_error_and_block_tick_writes(self):

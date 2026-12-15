@@ -1,6 +1,6 @@
 """Encrypted settings and daily state storage for coupon auto-redemption."""
 from copy import deepcopy
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from threading import Event, RLock, Thread
 from urllib.parse import parse_qsl, urlsplit
@@ -8,7 +8,7 @@ import logging
 import re
 import time
 
-from features.coupons._common import CouponUseError
+from features.coupons._common import CouponError, CouponUseError
 from features.coupons.auto import (
     DEFAULT_SETTINGS, fee_coupons, flow_amount_mb, pick_flow_coupon,
 )
@@ -31,7 +31,9 @@ STATE_DEFAULTS = {
     'date': '', 'flow_used_mb': 0, 'small_count': 0, 'large_count': 0,
     'last_run_at': None, 'last_source': '', 'status': 'idle', 'message': '',
     'history': [], 'unknown': [], 'in_flight': '', 'schedule_date': '',
+    'schedule_retry_at': '',
 }
+SCHEDULE_RETRY_SECONDS = 300
 
 
 class CouponAutoError(Exception):
@@ -248,6 +250,13 @@ class CouponAutoScheduler:
                 state = {**deepcopy(STATE_DEFAULTS), **record.get('state', {})}
                 if state.get('schedule_date') == today:
                     continue
+                retry_at = state.get('schedule_retry_at')
+                if retry_at:
+                    try:
+                        if now < datetime.fromisoformat(retry_at):
+                            continue
+                    except (TypeError, ValueError):
+                        pass
                 due = login_id
                 break
         if self.quit.is_set() or due is None:
@@ -290,31 +299,71 @@ class CouponAutoScheduler:
             self._confirmed = False
         try:
             settings = self.settings(login_id)
+            if source == 'schedule' and not settings['enabled']:
+                return {'state': 'disabled'}
+            if self.quit.is_set():
+                return {'state': 'stopped'}
+            message = '账号正在其他用券流程中'
+            if self.coupon_uses.busy_login(login_id):
+                with self.lock:
+                    if self.quit.is_set():
+                        return {'state': 'stopped'}
+                    data = deepcopy(self.data)
+                    record_state = self._record(login_id, data)['state']
+                    for key, value in STATE_DEFAULTS.items():
+                        record_state.setdefault(key, deepcopy(value))
+                    if source == 'schedule':
+                        record_state['schedule_retry_at'] = (
+                            self.now() + timedelta(seconds=SCHEDULE_RETRY_SECONDS)).isoformat()
+                        record_state['message'] = message
+                    else:
+                        record_state['status'] = 'failed'
+                        record_state['message'] = message
+                    if not self._save(data):
+                        return {'state': 'stopped'}
+                    live_state = self._state(login_id, reset=False)
+                    live_state['schedule_retry_at'] = record_state['schedule_retry_at']
+                    live_state['message'] = message
+                    if source != 'schedule':
+                        live_state['status'] = 'failed'
+                return {'state': 'busy', 'message': message}
             if source == 'schedule':
-                if not settings['enabled']:
-                    return {'state': 'disabled'}
                 with self.lock:
                     if self.quit.is_set():
                         return {'state': 'stopped'}
                     state = self._state(login_id, reset=False)
                     today = self.now().strftime('%Y-%m-%d')
                     data = deepcopy(self.data)
-                    self._record(login_id, data)['state']['schedule_date'] = today
+                    record_state = self._record(login_id, data)['state']
+                    for key, value in STATE_DEFAULTS.items():
+                        record_state.setdefault(key, deepcopy(value))
+                    record_state['schedule_date'] = today
+                    record_state['schedule_retry_at'] = ''
                     if not self._save(data):
                         return {'state': 'stopped'}
                     state['schedule_date'] = today
+                    state['schedule_retry_at'] = ''
             if self.quit.is_set():
                 return {'state': 'stopped'}
-            if self.coupon_uses.busy_login(login_id):
-                return {'state': 'busy', 'message': '账号正在其他用券流程中'}
             state = self._state(login_id)
             state['last_run_at'] = self.now().isoformat()
             state['last_source'] = source
             state['status'] = 'running'
+            state['message'] = ''
             self._save()
             if self.quit.is_set():
                 return {'state': 'stopped'}
-            items = self._query_all(login_id)
+            try:
+                items = self._query_all(login_id)
+            except CouponError as error:
+                message = (f'{error} ({error.code})'
+                           if error.code in STOP_ERROR_CODES else str(error))
+                self._query_failed(login_id, source, message)
+                return {'state': 'failed'}
+            except Exception:
+                logging.getLogger(__name__).exception('卡券自动兑换查询失败')
+                self._query_failed(login_id, source, '查询卡券失败，请稍后重试')
+                return {'state': 'failed'}
             if self.quit.is_set():
                 return {'state': 'stopped'}
             stopped = False
@@ -364,6 +413,15 @@ class CouponAutoScheduler:
                 self._save(force=confirmed)
             finally:
                 self._confirmed = False
+
+    def _query_failed(self, login_id, source, message):
+        with self.lock:
+            state = self._state(login_id, reset=False)
+            if source == 'schedule':
+                state['schedule_date'] = ''
+                state['schedule_retry_at'] = (
+                    self.now() + timedelta(seconds=SCHEDULE_RETRY_SECONDS)).isoformat()
+            self._stop(login_id, None, message)
 
     def _query_all(self, login_id):
         items = []

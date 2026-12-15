@@ -281,15 +281,17 @@ class CouponAutoSchedulerExtendedTests(unittest.TestCase):
         self.assertIsNone(scheduler.tick())
         self.assertIsNone(scheduler.tick())
 
-    def test_busy_scheduled_attempt_still_marks_schedule_date(self):
+    def test_busy_scheduled_attempt_sets_retry_without_marking_schedule_date(self):
+        now = [datetime(2026, 12, 14, 8, 5, tzinfo=SHANGHAI)]
         uses = FakeUses()
         uses.busy_login = mock.Mock(return_value=True)
         scheduler = CouponAutoScheduler(
-            uses, storage=Storage(),
-            now=lambda: datetime(2026, 12, 14, 8, 5, tzinfo=SHANGHAI))
+            uses, storage=Storage(), now=lambda: now[0])
         scheduler.save_settings('acc-1', {'enabled': True, 'clock': '08:00'})
         self.assertEqual(scheduler.tick()['state'], 'busy')
-        self.assertEqual(scheduler._state('acc-1')['schedule_date'], '2026-12-14')
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['schedule_date'], '')
+        self.assertTrue(state['schedule_retry_at'])
         uses.busy_login.reset_mock()
         self.assertIsNone(scheduler.tick())
         uses.busy_login.assert_not_called()

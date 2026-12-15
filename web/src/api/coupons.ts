@@ -98,6 +98,13 @@ export interface CouponSmsStatus {
 export interface CouponAutoSettings {
   enabled: boolean;
   clock: string;
+  flow_enabled: boolean;
+  fee_enabled: boolean;
+  low_flow_enabled: boolean;
+  low_flow_threshold_mb: number;
+  low_flow_clock_1: string;
+  low_flow_clock_2: string;
+  low_flow_max_coupons: number;
   flow_cap_mb: number;
   small_max_mb: number;
   small_limit: number;

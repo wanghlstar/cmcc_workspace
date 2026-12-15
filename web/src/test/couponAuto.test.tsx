@@ -41,6 +41,13 @@ function makeSnapshot(options?: {
         settings: {
           enabled: true,
           clock: '08:00',
+          flow_enabled: true,
+          fee_enabled: true,
+          low_flow_enabled: true,
+          low_flow_threshold_mb: 200,
+          low_flow_clock_1: '07:10',
+          low_flow_clock_2: '12:10',
+          low_flow_max_coupons: 2,
           flow_cap_mb: 500,
           small_max_mb: 100,
           small_limit: 2,
@@ -67,6 +74,13 @@ function makeSnapshot(options?: {
         settings: {
           enabled: false,
           clock: '09:15',
+          flow_enabled: true,
+          fee_enabled: true,
+          low_flow_enabled: false,
+          low_flow_threshold_mb: 300,
+          low_flow_clock_1: '07:20',
+          low_flow_clock_2: '12:20',
+          low_flow_max_coupons: 1,
           flow_cap_mb: 800,
           small_max_mb: 200,
           small_limit: 3,
@@ -204,6 +218,8 @@ describe('CouponAutoPanel', () => {
       expect(screen.getByLabelText('执行时间')).toHaveValue('09:15');
     });
     expect(screen.getByRole('switch', { name: '启用自动兑换' })).not.toBeChecked();
+    expect(screen.getByRole('switch', { name: '低余量触发' })).not.toBeChecked();
+    expect(screen.queryByLabelText('低余量阈值(MB)')).not.toBeInTheDocument();
     expect(screen.getByLabelText('流量上限(MB)')).toHaveValue('800');
     expect(screen.getByLabelText('小流量阈值(MB)')).toHaveValue('200');
     expect(screen.getByLabelText('小流量张数')).toHaveValue('3');
@@ -221,6 +237,11 @@ describe('CouponAutoPanel', () => {
     await waitFor(() => {
       expect(screen.getByLabelText('执行时间')).toHaveValue('08:00');
     });
+    expect(screen.getByRole('switch', { name: '低余量触发' })).toBeChecked();
+    expect(screen.getByLabelText('低余量阈值(MB)')).toHaveValue('200');
+    expect(screen.getByLabelText('低余量单次张数')).toHaveValue('2');
+    expect(screen.getByLabelText('低余量检查时间1')).toHaveValue('07:10');
+    expect(screen.getByLabelText('低余量检查时间2')).toHaveValue('12:10');
     expect(screen.getByText(/今日流量：12\.5 \/ 500 MB/)).toBeInTheDocument();
     expect(screen.getByText(/今日小流量：1 张/)).toBeInTheDocument();
     expect(screen.getByText(/今日大流量：0 张/)).toBeInTheDocument();
@@ -270,6 +291,13 @@ describe('CouponAutoPanel', () => {
       login_id: 'acc-1',
       enabled: true,
       clock: '08:00',
+      flow_enabled: true,
+      fee_enabled: true,
+      low_flow_enabled: true,
+      low_flow_threshold_mb: 200,
+      low_flow_clock_1: '07:10',
+      low_flow_clock_2: '12:10',
+      low_flow_max_coupons: 2,
       flow_cap_mb: 800,
       small_max_mb: 100,
       small_limit: 2,
@@ -676,6 +704,13 @@ describe('CouponAutoPanel', () => {
       login_id: 'acc-1',
       enabled: true,
       clock: '23:59',
+      flow_enabled: true,
+      fee_enabled: true,
+      low_flow_enabled: true,
+      low_flow_threshold_mb: 200,
+      low_flow_clock_1: '07:10',
+      low_flow_clock_2: '12:10',
+      low_flow_max_coupons: 2,
       flow_cap_mb: 10240,
       small_max_mb: 10240,
       small_limit: 20,

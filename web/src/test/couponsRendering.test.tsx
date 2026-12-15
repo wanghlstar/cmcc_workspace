@@ -253,6 +253,13 @@ describe('CouponsPage rendering optimization', () => {
               settings: {
                 enabled: false,
                 clock: '08:00',
+                flow_enabled: true,
+                fee_enabled: true,
+                low_flow_enabled: false,
+                low_flow_threshold_mb: 200,
+                low_flow_clock_1: '07:10',
+                low_flow_clock_2: '12:10',
+                low_flow_max_coupons: 2,
                 flow_cap_mb: 500,
                 small_max_mb: 100,
                 small_limit: 2,

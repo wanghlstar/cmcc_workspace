@@ -33,6 +33,13 @@ const AUTO_FEE_PATTERN = /^[0-9]+(?:\.[0-9]+)?$/;
 interface CouponAutoSettingsInput {
   enabled: boolean;
   clock: string;
+  flowEnabled: boolean;
+  feeEnabled: boolean;
+  lowFlowEnabled: boolean;
+  lowFlowThresholdMb: number | null;
+  lowFlowClock1: string;
+  lowFlowClock2: string;
+  lowFlowMaxCoupons: number | null;
   flowCapMb: number | null;
   smallMaxMb: number | null;
   smallLimit: number | null;
@@ -44,6 +51,13 @@ interface CouponAutoSettingsInput {
 interface CouponAutoSettingsPayload {
   enabled: boolean;
   clock: string;
+  flow_enabled: boolean;
+  fee_enabled: boolean;
+  low_flow_enabled: boolean;
+  low_flow_threshold_mb: number;
+  low_flow_clock_1: string;
+  low_flow_clock_2: string;
+  low_flow_max_coupons: number;
   flow_cap_mb: number;
   small_max_mb: number;
   small_limit: number;
@@ -62,6 +76,13 @@ function validateAutoSettings(
   const {
     enabled,
     clock,
+    flowEnabled,
+    feeEnabled,
+    lowFlowEnabled,
+    lowFlowThresholdMb,
+    lowFlowClock1,
+    lowFlowClock2,
+    lowFlowMaxCoupons,
     flowCapMb,
     smallMaxMb,
     smallLimit,
@@ -71,6 +92,15 @@ function validateAutoSettings(
   } = input;
   if (!AUTO_CLOCK_PATTERN.test(clock)) {
     return { error: '执行时间格式无效，请使用 HH:MM' };
+  }
+  if (!AUTO_CLOCK_PATTERN.test(lowFlowClock1) || !AUTO_CLOCK_PATTERN.test(lowFlowClock2)) {
+    return { error: '低余量检查时间格式无效，请使用 HH:MM' };
+  }
+  if (!isIntegerInRange(lowFlowThresholdMb, 1, 10240)) {
+    return { error: '低余量阈值需为 1-10240 的整数' };
+  }
+  if (!isIntegerInRange(lowFlowMaxCoupons, 1, 2)) {
+    return { error: '低余量单次张数需为 1-2 的整数' };
   }
   if (!isIntegerInRange(flowCapMb, 1, 10240)) {
     return { error: '流量上限需为 1-10240 的整数' };
@@ -97,6 +127,13 @@ function validateAutoSettings(
     payload: {
       enabled,
       clock,
+      flow_enabled: flowEnabled,
+      fee_enabled: feeEnabled,
+      low_flow_enabled: lowFlowEnabled,
+      low_flow_threshold_mb: lowFlowThresholdMb,
+      low_flow_clock_1: lowFlowClock1,
+      low_flow_clock_2: lowFlowClock2,
+      low_flow_max_coupons: lowFlowMaxCoupons,
       flow_cap_mb: flowCapMb,
       small_max_mb: smallMaxMb,
       small_limit: smallLimit,
@@ -112,6 +149,13 @@ export function CouponAutoPanel({ open, accounts, onClose }: CouponAutoPanelProp
   const [selectedLoginId, setSelectedLoginId] = useState('');
   const [enabled, setEnabled] = useState(false);
   const [clock, setClock] = useState('');
+  const [flowEnabled, setFlowEnabled] = useState(true);
+  const [feeEnabled, setFeeEnabled] = useState(true);
+  const [lowFlowEnabled, setLowFlowEnabled] = useState(false);
+  const [lowFlowThresholdMb, setLowFlowThresholdMb] = useState<number | null>(200);
+  const [lowFlowClock1, setLowFlowClock1] = useState('07:10');
+  const [lowFlowClock2, setLowFlowClock2] = useState('12:10');
+  const [lowFlowMaxCoupons, setLowFlowMaxCoupons] = useState<number | null>(2);
   const [flowCapMb, setFlowCapMb] = useState<number | null>(0);
   const [smallMaxMb, setSmallMaxMb] = useState<number | null>(0);
   const [smallLimit, setSmallLimit] = useState<number | null>(0);
@@ -190,6 +234,13 @@ export function CouponAutoPanel({ open, accounts, onClose }: CouponAutoPanelProp
     const { settings } = entry;
     setEnabled(settings.enabled);
     setClock(settings.clock);
+    setFlowEnabled(settings.flow_enabled);
+    setFeeEnabled(settings.fee_enabled);
+    setLowFlowEnabled(settings.low_flow_enabled);
+    setLowFlowThresholdMb(settings.low_flow_threshold_mb);
+    setLowFlowClock1(settings.low_flow_clock_1);
+    setLowFlowClock2(settings.low_flow_clock_2);
+    setLowFlowMaxCoupons(settings.low_flow_max_coupons);
     setFlowCapMb(settings.flow_cap_mb);
     setSmallMaxMb(settings.small_max_mb);
     setSmallLimit(settings.small_limit);
@@ -203,6 +254,13 @@ export function CouponAutoPanel({ open, accounts, onClose }: CouponAutoPanelProp
     const validation = validateAutoSettings({
       enabled,
       clock,
+      flowEnabled,
+      feeEnabled,
+      lowFlowEnabled,
+      lowFlowThresholdMb,
+      lowFlowClock1,
+      lowFlowClock2,
+      lowFlowMaxCoupons,
       flowCapMb,
       smallMaxMb,
       smallLimit,
@@ -364,6 +422,34 @@ export function CouponAutoPanel({ open, accounts, onClose }: CouponAutoPanelProp
               />
             </Flex>
 
+            <Space wrap size={12}>
+              <Flex align="center" gap={6}>
+                <Text>流量券兑换</Text>
+                <Switch
+                  aria-label="流量券兑换"
+                  checked={flowEnabled}
+                  onChange={setFlowEnabled}
+                />
+              </Flex>
+              <Flex align="center" gap={6}>
+                <Text>低余量触发</Text>
+                <Switch
+                  aria-label="低余量触发"
+                  checked={lowFlowEnabled}
+                  disabled={!flowEnabled}
+                  onChange={setLowFlowEnabled}
+                />
+              </Flex>
+              <Flex align="center" gap={6}>
+                <Text>话费券兑换</Text>
+                <Switch
+                  aria-label="话费券兑换"
+                  checked={feeEnabled}
+                  onChange={setFeeEnabled}
+                />
+              </Flex>
+            </Space>
+
             <div>
               <Text style={{ display: 'block', marginBottom: 4 }}>执行时间（HH:MM）</Text>
               <Input
@@ -372,7 +458,65 @@ export function CouponAutoPanel({ open, accounts, onClose }: CouponAutoPanelProp
                 value={clock}
                 onChange={(event) => setClock(event.target.value)}
               />
+              {lowFlowEnabled && flowEnabled && (
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  低余量触发开启时，执行时间只用于话费券；流量券按下方检查时间执行。
+                </Text>
+              )}
             </div>
+
+            {lowFlowEnabled && flowEnabled && (
+              <>
+                <Space wrap size={12}>
+                  <div>
+                    <Text style={{ display: 'block', marginBottom: 4 }}>低余量阈值（MB）</Text>
+                    <InputNumber
+                      aria-label="低余量阈值(MB)"
+                      min={1}
+                      max={10240}
+                      precision={0}
+                      value={lowFlowThresholdMb}
+                      onChange={(value) => setLowFlowThresholdMb(numberValue(value))}
+                    />
+                  </div>
+                  <div>
+                    <Text style={{ display: 'block', marginBottom: 4 }}>单次最多兑换（张）</Text>
+                    <InputNumber
+                      aria-label="低余量单次张数"
+                      min={1}
+                      max={2}
+                      precision={0}
+                      value={lowFlowMaxCoupons}
+                      onChange={(value) => setLowFlowMaxCoupons(numberValue(value))}
+                    />
+                  </div>
+                </Space>
+                <Space wrap size={12}>
+                  <div>
+                    <Text style={{ display: 'block', marginBottom: 4 }}>检查时间 1（HH:MM）</Text>
+                    <Input
+                      aria-label="低余量检查时间1"
+                      placeholder="HH:MM"
+                      value={lowFlowClock1}
+                      onChange={(event) => setLowFlowClock1(event.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <Text style={{ display: 'block', marginBottom: 4 }}>检查时间 2（HH:MM）</Text>
+                    <Input
+                      aria-label="低余量检查时间2"
+                      placeholder="HH:MM"
+                      value={lowFlowClock2}
+                      onChange={(event) => setLowFlowClock2(event.target.value)}
+                    />
+                  </div>
+                </Space>
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  到点后随机延迟 0-300 秒再查询国内通用流量；仅余量不高于阈值时兑换，
+                  每次最多 {lowFlowMaxCoupons ?? 0} 张，兑换后估算余量，达到阈值即停止。
+                </Text>
+              </>
+            )}
 
             <Space wrap size={12}>
               <div>

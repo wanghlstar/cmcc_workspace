@@ -5,12 +5,14 @@ from decimal import Decimal
 from threading import Event, RLock, Thread
 from urllib.parse import parse_qsl, urlsplit
 import logging
+import random
 import re
 import time
 
 from features.coupons._common import CouponError, CouponUseError
 from features.coupons.auto import (
-    DEFAULT_SETTINGS, fee_coupons, flow_amount_mb, pick_flow_coupon,
+    DEFAULT_SETTINGS, fee_coupons, flow_amount_mb, flow_remaining,
+    pick_flow_coupon,
 )
 from features.coupons.auto_notify import valid_wecom_url
 from recharge.cmcc import SHANGHAI
@@ -30,9 +32,11 @@ STATE_DEFAULTS = {
     'date': '', 'flow_used_mb': 0, 'small_count': 0, 'large_count': 0,
     'last_run_at': None, 'last_source': '', 'status': 'idle', 'message': '',
     'history': [], 'unknown': [], 'in_flight': '', 'schedule_date': '',
-    'schedule_retry_at': '',
+    'schedule_retry_at': '', 'low_flow_date': '', 'low_flow_done': [],
+    'low_flow_pending_at': '', 'low_flow_pending_clock': '',
 }
 SCHEDULE_RETRY_SECONDS = 300
+LOW_FLOW_JITTER_SECONDS = 300
 
 
 class CouponAutoError(Exception):
@@ -44,16 +48,26 @@ def _validate_login_id(login_id):
         raise CouponAutoError('账号标识无效')
 
 
+def _valid_clock(value):
+    return isinstance(value, str) and re.fullmatch(
+        r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', value)
+
+
 def _validate_settings(settings):
-    if not isinstance(settings['enabled'], bool):
-        raise CouponAutoError('自动开关格式无效')
-    if not isinstance(settings['clock'], str) or not re.fullmatch(
-            r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', settings['clock']):
+    for key in ('enabled', 'flow_enabled', 'fee_enabled', 'low_flow_enabled'):
+        if not isinstance(settings[key], bool):
+            raise CouponAutoError(f'{key} 开关格式无效')
+    if not _valid_clock(settings['clock']):
         raise CouponAutoError('执行时间格式无效')
+    for key in ('low_flow_clock_1', 'low_flow_clock_2'):
+        if not _valid_clock(settings[key]):
+            raise CouponAutoError('低余量检查时间格式无效')
     for key, low, high in (
         ('flow_cap_mb', 1, 10240), ('small_max_mb', 1, 10240),
         ('small_limit', 0, 20), ('large_limit', 0, 20),
         ('sms_timeout_seconds', 30, 900),
+        ('low_flow_threshold_mb', 1, 10240),
+        ('low_flow_max_coupons', 1, 2),
     ):
         value = settings[key]
         if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
@@ -66,8 +80,12 @@ def _validate_settings(settings):
 
 
 class CouponAutoScheduler:
-    def __init__(self, coupon_uses, *, storage=None, notifier=None, now=None, sleep=None):
+    def __init__(self, coupon_uses, *, storage=None, notifier=None, now=None, sleep=None,
+                 usage_query=None, low_flow_jitter=None):
         self.coupon_uses, self.storage, self.notifier = coupon_uses, storage, notifier
+        self.usage_query = usage_query
+        self.low_flow_jitter = low_flow_jitter or (
+            lambda: random.randint(0, LOW_FLOW_JITTER_SECONDS))
         self.now = now or (lambda: datetime.now(SHANGHAI))
         self.sleep = sleep if sleep is not None else time.sleep
         self.lock, self.quit = RLock(), Event()
@@ -148,9 +166,15 @@ class CouponAutoScheduler:
             state = self._record(login_id)['state']
             for key, value in STATE_DEFAULTS.items():
                 state.setdefault(key, deepcopy(value))
+            if not isinstance(state.get('low_flow_done'), list):
+                state['low_flow_done'] = []
             today = self.now().strftime('%Y-%m-%d')
             if reset and state.get('date') != today:
-                state.update(date=today, flow_used_mb=0, small_count=0, large_count=0)
+                state.update(
+                    date=today, flow_used_mb=0, small_count=0, large_count=0,
+                    low_flow_date=today, low_flow_done=[],
+                    low_flow_pending_at='', low_flow_pending_clock='',
+                )
             return state
 
     def _save(self, data=None, *, force=False):
@@ -269,9 +293,95 @@ class CouponAutoScheduler:
                         pass
                 due = login_id
                 break
-        if self.quit.is_set() or due is None:
+        if self.quit.is_set():
             return None
-        return self.run_account(due, source='schedule')
+        if due is not None:
+            return self.run_account(due, source='schedule')
+        low_flow = self._low_flow_due(now)
+        if low_flow is None:
+            return None
+        login_id, clock = low_flow
+        return self.run_account(login_id, source='low_flow', low_flow_clock=clock)
+
+    def _low_flow_due(self, now):
+        today = now.strftime('%Y-%m-%d')
+        with self.lock:
+            if self.quit.is_set() or self.load_error:
+                return None
+            dirty = False
+            for login_id, record in self.data['accounts'].items():
+                settings = {**DEFAULT_SETTINGS, **record.get('settings', {})}
+                state = record.get('state')
+                if not (settings.get('enabled') and settings.get('flow_enabled')
+                        and settings.get('low_flow_enabled')):
+                    if isinstance(state, dict) and (
+                            state.get('low_flow_pending_at')
+                            or state.get('low_flow_pending_clock')):
+                        state['low_flow_pending_at'] = ''
+                        state['low_flow_pending_clock'] = ''
+                        dirty = True
+                    continue
+                state = record.setdefault('state', deepcopy(STATE_DEFAULTS))
+                for key, value in STATE_DEFAULTS.items():
+                    state.setdefault(key, deepcopy(value))
+                if not isinstance(state.get('low_flow_done'), list):
+                    state['low_flow_done'] = []
+                    dirty = True
+                if state.get('date') != today:
+                    state.update(
+                        date=today, flow_used_mb=0, small_count=0, large_count=0,
+                        low_flow_date=today, low_flow_done=[],
+                        low_flow_pending_at='', low_flow_pending_clock='',
+                    )
+                    dirty = True
+                elif state.get('low_flow_date') != today:
+                    state.update(
+                        low_flow_date=today, low_flow_done=[],
+                        low_flow_pending_at='', low_flow_pending_clock='',
+                    )
+                    dirty = True
+                clocks = (settings['low_flow_clock_1'], settings['low_flow_clock_2'])
+                pending_at, pending_clock = (
+                    state.get('low_flow_pending_at'), state.get('low_flow_pending_clock'))
+                if pending_at:
+                    if pending_clock not in clocks:
+                        state['low_flow_pending_at'] = ''
+                        state['low_flow_pending_clock'] = ''
+                        dirty = True
+                    else:
+                        try:
+                            pending = datetime.fromisoformat(pending_at)
+                        except (TypeError, ValueError):
+                            state['low_flow_pending_at'] = ''
+                            state['low_flow_pending_clock'] = ''
+                            dirty = True
+                        else:
+                            if now >= pending:
+                                if dirty:
+                                    self._save()
+                                return login_id, pending_clock
+                            continue
+                done = set(state.get('low_flow_done') or [])
+                for clock in clocks:
+                    if clock in done:
+                        continue
+                    hour, minute = map(int, clock.split(':'))
+                    start = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+                    if now < start:
+                        continue
+                    try:
+                        delay = int(self.low_flow_jitter())
+                    except (TypeError, ValueError):
+                        delay = 0
+                    state['low_flow_pending_at'] = (
+                        now + timedelta(seconds=max(0, min(LOW_FLOW_JITTER_SECONDS, delay)))
+                    ).isoformat()
+                    state['low_flow_pending_clock'] = clock
+                    self._save()
+                    return None
+            if dirty:
+                self._save()
+        return None
 
     def _loop(self):
         while not self.quit.is_set():
@@ -299,7 +409,7 @@ class CouponAutoScheduler:
         if thread is not None:
             thread.join(timeout=2)
 
-    def run_account(self, login_id, source='manual'):
+    def run_account(self, login_id, source='manual', *, low_flow_clock=''):
         if self.quit.is_set():
             return {'state': 'stopped'}
         with self.lock:
@@ -311,6 +421,13 @@ class CouponAutoScheduler:
             settings = self.settings(login_id)
             if source == 'schedule' and not settings['enabled']:
                 return {'state': 'disabled'}
+            if source == 'low_flow':
+                if not (settings['enabled'] and settings['flow_enabled']
+                        and settings['low_flow_enabled']):
+                    return {'state': 'disabled'}
+                if low_flow_clock not in (
+                        settings['low_flow_clock_1'], settings['low_flow_clock_2']):
+                    return {'state': 'failed', 'message': '低余量检查时间无效'}
             if self.quit.is_set():
                 return {'state': 'stopped'}
             message = '账号正在其他用券流程中'
@@ -326,6 +443,11 @@ class CouponAutoScheduler:
                         record_state['schedule_retry_at'] = (
                             self.now() + timedelta(seconds=SCHEDULE_RETRY_SECONDS)).isoformat()
                         record_state['message'] = message
+                    elif source == 'low_flow':
+                        record_state['low_flow_pending_at'] = (
+                            self.now() + timedelta(seconds=SCHEDULE_RETRY_SECONDS)).isoformat()
+                        record_state['low_flow_pending_clock'] = low_flow_clock
+                        record_state['message'] = message
                     else:
                         record_state['status'] = 'failed'
                         record_state['message'] = message
@@ -333,8 +455,10 @@ class CouponAutoScheduler:
                         return {'state': 'stopped'}
                     live_state = self._state(login_id, reset=False)
                     live_state['schedule_retry_at'] = record_state['schedule_retry_at']
+                    live_state['low_flow_pending_at'] = record_state['low_flow_pending_at']
+                    live_state['low_flow_pending_clock'] = record_state['low_flow_pending_clock']
                     live_state['message'] = message
-                    if source != 'schedule':
+                    if source not in ('schedule', 'low_flow'):
                         live_state['status'] = 'failed'
                 return {'state': 'busy', 'message': message}
             if source == 'schedule':
@@ -356,6 +480,17 @@ class CouponAutoScheduler:
             if self.quit.is_set():
                 return {'state': 'stopped'}
             state = self._state(login_id)
+            if source == 'low_flow':
+                today = self.now().strftime('%Y-%m-%d')
+                if state.get('low_flow_date') != today:
+                    state.update(
+                        low_flow_date=today, low_flow_done=[],
+                        low_flow_pending_at='', low_flow_pending_clock='',
+                    )
+                if low_flow_clock not in state['low_flow_done']:
+                    state['low_flow_done'].append(low_flow_clock)
+                state['low_flow_pending_at'] = ''
+                state['low_flow_pending_clock'] = ''
             state['last_run_at'] = self.now().isoformat()
             state['last_source'] = source
             state['status'] = 'running'
@@ -363,6 +498,49 @@ class CouponAutoScheduler:
             self._save()
             if self.quit.is_set():
                 return {'state': 'stopped'}
+            low_flow_active = bool(
+                settings['flow_enabled'] and settings['low_flow_enabled']
+                and source in ('low_flow', 'manual'))
+            low_flow_budget = settings['low_flow_max_coupons'] if low_flow_active else None
+            flow_blocked, flow_block_message, remaining = False, '', None
+            if low_flow_active:
+                try:
+                    remaining_status, remaining = self._read_remaining(login_id)
+                except Exception:
+                    logging.getLogger(__name__).exception('卡券自动兑换余量查询失败')
+                    if source == 'low_flow':
+                        self._query_failed(login_id, source, '查询套餐余量失败，未兑换')
+                        return {'state': 'failed'}
+                    flow_blocked = True
+                    flow_block_message = '查询套餐余量失败，已跳过流量券'
+                else:
+                    if remaining_status != 'ok':
+                        message = ('流量不限量，跳过低余量兑换'
+                                   if remaining_status == 'unlimited'
+                                   else '未读取到国内通用流量余量，跳过低余量兑换')
+                        if source == 'low_flow':
+                            state['status'] = 'idle'
+                            state['message'] = message
+                            self._save()
+                            return {'state': 'idle'}
+                        flow_blocked = True
+                        flow_block_message = message
+                    elif remaining > settings['low_flow_threshold_mb']:
+                        message = (f'国内通用流量剩余 {remaining:g} MB，'
+                                   f'高于阈值 {settings["low_flow_threshold_mb"]} MB')
+                        if source == 'low_flow':
+                            state['status'] = 'idle'
+                            state['message'] = message
+                            self._save()
+                            return {'state': 'idle'}
+                        flow_blocked = True
+                        flow_block_message = message
+                    else:
+                        message = (f'国内通用流量剩余 {remaining:g} MB，'
+                                   f'准备低余量兑换')
+                        state['message'] = message
+            if flow_blocked and flow_block_message:
+                state['message'] = flow_block_message
             reconciled_success = set()
             reconcile = getattr(self.coupon_uses, 'reconcile_unknown', None)
             if callable(reconcile):
@@ -417,9 +595,19 @@ class CouponAutoScheduler:
                 return {'state': 'stopped'}
             stopped = False
             attempted = set(reconciled_success)
-            while not stopped:
+            flow_allowed = bool(settings['flow_enabled'])
+            if source == 'schedule' and settings['low_flow_enabled']:
+                flow_allowed = False
+            if low_flow_active and flow_blocked:
+                flow_allowed = False
+            if source == 'low_flow':
+                flow_allowed = True
+            flow_bought = 0
+            while flow_allowed and not stopped:
                 if self.quit.is_set():
                     return {'state': 'stopped'}
+                if low_flow_budget is not None and flow_bought >= low_flow_budget:
+                    break
                 item = pick_flow_coupon(
                     items, settings, state, attempted | set(state['unknown']))
                 if item is None:
@@ -434,11 +622,17 @@ class CouponAutoScheduler:
                     else:
                         state['large_count'] += 1
                     self._record_success(login_id, item, amount)
+                    flow_bought += 1
+                    if low_flow_active and remaining is not None:
+                        remaining += amount
+                        if remaining > settings['low_flow_threshold_mb']:
+                            break
                 elif outcome == 'skip':
                     self._record_skip(login_id, item, '需人工处理')
                 else:
                     stopped = True
-            if not stopped and settings['fee_amount']:
+            if (not stopped and source != 'low_flow'
+                    and settings['fee_enabled'] and settings['fee_amount']):
                 for item in fee_coupons(items, settings['fee_amount']):
                     if self.quit.is_set():
                         return {'state': 'stopped'}
@@ -471,6 +665,11 @@ class CouponAutoScheduler:
                 state['schedule_retry_at'] = (
                     self.now() + timedelta(seconds=SCHEDULE_RETRY_SECONDS)).isoformat()
             self._stop(login_id, None, message)
+
+    def _read_remaining(self, login_id):
+        if not callable(self.usage_query):
+            raise CouponAutoError('余量查询服务未就绪')
+        return flow_remaining(self.usage_query(login_id))
 
     def _query_all(self, login_id):
         items = []

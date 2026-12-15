@@ -7,7 +7,17 @@ from features.coupons.auto_scheduler import CouponAutoError, CouponAutoScheduler
 
 def register_coupon_auto(app, coordinator, coupon_uses, *, database):
     unified = coordinator.unified
-    scheduler = CouponAutoScheduler(coupon_uses, storage=database, notifier=WeComNotifier())
+
+    def usage_query(login_id):
+        queries = app.extensions.get('usage_queries')
+        if queries is None:
+            raise CouponAutoError('余量查询服务未就绪')
+        return queries.query(login_id)
+
+    scheduler = CouponAutoScheduler(
+        coupon_uses, storage=database, notifier=WeComNotifier(),
+        usage_query=usage_query,
+    )
     app.extensions['coupon_auto_scheduler'] = scheduler
 
     @app.errorhandler(CouponAutoError)

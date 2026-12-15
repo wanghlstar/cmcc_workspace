@@ -11,6 +11,13 @@ import re
 DEFAULT_SETTINGS = {
     'enabled': False,
     'clock': '08:05',
+    'flow_enabled': True,
+    'fee_enabled': True,
+    'low_flow_enabled': False,
+    'low_flow_threshold_mb': 200,
+    'low_flow_clock_1': '07:10',
+    'low_flow_clock_2': '12:10',
+    'low_flow_max_coupons': 2,
     'flow_cap_mb': 1024,
     'small_max_mb': 100,
     'small_limit': 2,
@@ -20,6 +27,7 @@ DEFAULT_SETTINGS = {
 }
 
 FLOW_KINDS = frozenset(('flow', 'rights'))
+COMMON_FLOW_NAME = '国内通用流量'
 
 
 def flow_amount_mb(item):
@@ -41,6 +49,39 @@ def flow_amount_mb(item):
     elif unit not in ('MB', 'M'):
         return None
     return math.ceil(value)
+
+
+def flow_remaining(usage):
+    """Return (status, MB) for the common domestic flow remaining amount."""
+    if not isinstance(usage, dict) or not isinstance(usage.get('overview'), list):
+        return 'unknown', None
+    rows = [
+        row for row in usage['overview']
+        if isinstance(row, dict) and row.get('key') == 'flow'
+        and row.get('name') == COMMON_FLOW_NAME
+    ]
+    if len(rows) != 1:
+        return 'unknown', None
+    row = rows[0]
+    if row.get('unlimited'):
+        return 'unlimited', None
+    raw = row.get('remaining')
+    if raw is None or isinstance(raw, bool):
+        return 'unknown', None
+    try:
+        value = Decimal(str(raw))
+    except InvalidOperation:
+        return 'unknown', None
+    if not value.is_finite():
+        return 'unknown', None
+    unit = str(row.get('unit') or '').strip().upper()
+    if unit == 'GB':
+        value *= 1024
+    elif unit == 'KB':
+        value /= 1024
+    elif unit != 'MB':
+        return 'unknown', None
+    return 'ok', max(Decimal(0), value)
 
 
 def _expiry(item):

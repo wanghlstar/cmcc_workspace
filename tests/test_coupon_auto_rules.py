@@ -5,6 +5,7 @@ from features.coupons.auto import (
     DEFAULT_SETTINGS,
     fee_coupons,
     flow_amount_mb,
+    flow_remaining,
     pick_flow_coupon,
 )
 
@@ -35,6 +36,23 @@ class CouponAutoRulesTests(unittest.TestCase):
 
     def test_flow_amount_rounds_up_to_at_least_one_mb(self):
         self.assertEqual(flow_amount_mb(item(amount='0.5', unit='MB')), 1)
+
+    def test_flow_remaining_uses_common_domestic_flow_only(self):
+        def usage(rows):
+            return {'overview': rows}
+        common = {'key': 'flow', 'name': '国内通用流量', 'unit': 'MB', 'remaining': '199.5'}
+        self.assertEqual(flow_remaining(usage([common])), ('ok', Decimal('199.5')))
+        self.assertEqual(
+            flow_remaining(usage([{**common, 'unit': 'GB', 'remaining': '1.5'}])),
+            ('ok', Decimal('1536')),
+        )
+        self.assertEqual(
+            flow_remaining(usage([{**common, 'unlimited': True}])), ('unlimited', None))
+        self.assertEqual(
+            flow_remaining(usage([{**common, 'name': '定向流量'}])), ('unknown', None))
+        self.assertEqual(
+            flow_remaining(usage([{**common, 'remaining': None}])), ('unknown', None))
+        self.assertEqual(flow_remaining({}), ('unknown', None))
 
     def test_flow_order_is_expiry_then_smallest(self):
         items = [

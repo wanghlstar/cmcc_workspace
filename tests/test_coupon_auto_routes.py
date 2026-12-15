@@ -73,6 +73,13 @@ class CouponAutoRouteTests(unittest.TestCase):
             'login_id': self.login_id,
             'enabled': True,
             'clock': '07:30',
+            'flow_enabled': True,
+            'fee_enabled': False,
+            'low_flow_enabled': True,
+            'low_flow_threshold_mb': 200,
+            'low_flow_clock_1': '07:10',
+            'low_flow_clock_2': '12:10',
+            'low_flow_max_coupons': 2,
             'flow_cap_mb': 512,
             'small_max_mb': 100,
             'small_limit': 3,
@@ -84,6 +91,13 @@ class CouponAutoRouteTests(unittest.TestCase):
         settings = response.get_json()['accounts'][self.login_id]['settings']
         self.assertEqual(settings['clock'], '07:30')
         self.assertTrue(settings['enabled'])
+        self.assertTrue(settings['flow_enabled'])
+        self.assertFalse(settings['fee_enabled'])
+        self.assertTrue(settings['low_flow_enabled'])
+        self.assertEqual(settings['low_flow_threshold_mb'], 200)
+        self.assertEqual(settings['low_flow_clock_1'], '07:10')
+        self.assertEqual(settings['low_flow_clock_2'], '12:10')
+        self.assertEqual(settings['low_flow_max_coupons'], 2)
         self.assertEqual(settings['flow_cap_mb'], 512)
         self.assertEqual(settings['small_limit'], 3)
         self.assertEqual(settings['large_limit'], 2)

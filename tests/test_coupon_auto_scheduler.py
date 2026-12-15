@@ -598,7 +598,7 @@ class CouponAutoRunTests(unittest.TestCase):
         self.assertEqual(state['flow_used_mb'], 0)
         self.assertEqual(state['history'][0]['status'], 'skipped')
 
-    def test_auto_confirm_risk_failure_skips_and_continues(self):
+    def test_auto_confirm_fingerprint_required_halts_run(self):
         class RiskSkipUses(FakeUses):
             def query(self, login_id, **kwargs):
                 return {'items': [
@@ -627,12 +627,14 @@ class CouponAutoRunTests(unittest.TestCase):
 
         self.assertEqual(result, {'state': 'idle'})
         self.assertIn(('auto_confirm', 'op-a', ''), uses.calls)
-        self.assertIn(('auto_confirm', 'op-b', ''), uses.calls)
+        self.assertNotIn(('auto_confirm', 'op-b', ''), uses.calls)
         self.assertEqual(uses.abandoned, ['op-a'])
         state = scheduler._state('acc-1')
-        self.assertEqual(state['flow_used_mb'], 200)
-        self.assertEqual([row['status'] for row in state['history']],
-                         ['skipped', 'success'])
+        self.assertEqual(state['flow_used_mb'], 0)
+        self.assertEqual([row['status'] for row in state['history']], ['skipped'])
+        self.assertEqual(state['history'][-1]['reason'],
+                         '需人工处理（confirm:FINGERPRINT_REQUIRED）')
+        self.assertIn('已停止本次', state['message'])
 
     def test_auto_confirm_stop_codes_stop_account_without_processing_next_coupon(self):
         class StopUses(FakeUses):
@@ -771,6 +773,78 @@ class CouponAutoRunTests(unittest.TestCase):
         self.assertEqual(state['history'][-1]['status'], 'skipped')
         self.assertEqual(state['history'][-1]['reason'],
                          '需人工处理（prepare:FINGERPRINT_REQUIRED）')
+
+    def test_sms_cooldown_waits_between_sends(self):
+        class TwoUses(FakeUses):
+            def query(self, login_id, **kwargs):
+                return {'items': [
+                    {'id': 'a' * 24, 'name': '100MB流量日包券', 'category': 'flow',
+                     'use_kind': 'flow', 'status': 'available', 'amount': '100', 'unit': 'MB',
+                     'expires_at': '2026-12-20T10:00:00+08:00'},
+                    {'id': 'b' * 24, 'name': '100MB流量日包券', 'category': 'flow',
+                     'use_kind': 'flow', 'status': 'available', 'amount': '100', 'unit': 'MB',
+                     'expires_at': '2026-12-21T10:00:00+08:00'},
+                ], 'has_more': False}
+
+            def prepare(self, login_id, coupon_id):
+                self.calls.append(('prepare', coupon_id))
+                return {'operation_id': 'op-' + coupon_id[:2], 'requires_sms': True}
+
+            def sms_status(self, operation_id):
+                return {'received': True, 'sms_code': '123456'}
+
+            def confirm(self, operation_id, sms_code=''):
+                self.calls.append(('confirm', operation_id, sms_code))
+                return {'state': 'accepted', 'message': 'ok'}
+
+        uses = TwoUses()
+        waits = []
+        scheduler = self._scheduler(uses, sleep=lambda seconds: waits.append(seconds))
+        scheduler.save_settings('acc-1', {
+            'flow_cap_mb': 500, 'small_max_mb': 100, 'small_limit': 2})
+
+        result = scheduler.run_account('acc-1')
+
+        self.assertEqual(result, {'state': 'idle'})
+        self.assertEqual(uses.sms_requests, ['op-aa', 'op-bb'])
+        self.assertTrue(any(wait >= 60 for wait in waits))
+
+    def test_fingerprint_required_halts_run(self):
+        class HaltUses(FakeUses):
+            def query(self, login_id, **kwargs):
+                return {'items': [
+                    {'id': 'a' * 24, 'name': '100MB流量日包券', 'category': 'flow',
+                     'use_kind': 'flow', 'status': 'available', 'amount': '100', 'unit': 'MB',
+                     'expires_at': '2026-12-20T10:00:00+08:00'},
+                    {'id': 'b' * 24, 'name': '200MB流量日包券', 'category': 'flow',
+                     'use_kind': 'flow', 'status': 'available', 'amount': '200', 'unit': 'MB',
+                     'expires_at': '2026-12-21T10:00:00+08:00'},
+                ], 'has_more': False}
+
+            def prepare(self, login_id, coupon_id):
+                self.calls.append(('prepare', coupon_id))
+                return {'operation_id': 'op-' + coupon_id[:2], 'requires_sms': True}
+
+            def sms_status(self, operation_id):
+                return {'received': True, 'sms_code': '123456'}
+
+            def confirm(self, operation_id, sms_code=''):
+                self.calls.append(('confirm', operation_id, sms_code))
+                raise CouponUseError('官方需要设备环境校验', 'FINGERPRINT_REQUIRED')
+
+        uses = HaltUses()
+        scheduler = self._scheduler(uses)
+        scheduler.save_settings('acc-1', {
+            'flow_cap_mb': 500, 'small_max_mb': 100, 'small_limit': 2})
+
+        result = scheduler.run_account('acc-1')
+
+        self.assertEqual(result, {'state': 'idle'})
+        self.assertEqual(uses.sms_requests, ['op-aa'])
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['history'][-1]['reason'],
+                         '需人工处理（confirm:FINGERPRINT_REQUIRED）')
+        self.assertIn('已停止本次', state['message'])
 
     def test_confirm_result_unknown_marks_unknown_and_stops(self):
         class UnknownUses(FakeUses):

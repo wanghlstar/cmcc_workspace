@@ -37,6 +37,8 @@ STATE_DEFAULTS = {
 }
 SCHEDULE_RETRY_SECONDS = 300
 LOW_FLOW_JITTER_SECONDS = 300
+SMS_COOLDOWN_SECONDS = 61
+HALT_SKIP_CODES = frozenset(('FINGERPRINT_REQUIRED', 'RISK_TRANSPORT_REQUIRED'))
 
 
 class CouponAutoError(Exception):
@@ -92,6 +94,7 @@ class CouponAutoScheduler:
         self.thread = None
         self.current, self.queue, self.load_error = None, [], ''
         self._confirmed = False
+        self.last_sms_at = 0.0
         self.data = {'accounts': {}, 'wecom_url': ''}
         if storage is not None:
             try:
@@ -603,6 +606,7 @@ class CouponAutoScheduler:
                 flow_allowed = False
             if source == 'low_flow':
                 flow_allowed = True
+            halted, halt_reason = False, ''
             flow_bought = 0
             while flow_allowed and not stopped:
                 if self.quit.is_set():
@@ -631,12 +635,15 @@ class CouponAutoScheduler:
                         remaining += amount
                         if remaining > settings['low_flow_threshold_mb']:
                             break
-                elif outcome == 'skip':
+                elif outcome in ('skip', 'skip-halt'):
                     reason = f'需人工处理（{detail}）' if detail else '需人工处理'
                     self._record_skip(login_id, item, reason)
+                    if outcome == 'skip-halt':
+                        halted, halt_reason = True, detail
+                        break
                 else:
                     stopped = True
-            if (not stopped and source != 'low_flow'
+            if (not stopped and not halted and source != 'low_flow'
                     and settings['fee_enabled'] and settings['fee_amount']):
                 for item in fee_coupons(items, settings['fee_amount']):
                     if self.quit.is_set():
@@ -649,13 +656,22 @@ class CouponAutoScheduler:
                         outcome, detail = outcome
                     if outcome == 'success':
                         self._record_success(login_id, item, None)
-                    elif outcome == 'skip':
+                    elif outcome in ('skip', 'skip-halt'):
                         reason = f'需人工处理（{detail}）' if detail else '需人工处理'
                         self._record_skip(login_id, item, reason)
+                        if outcome == 'skip-halt':
+                            halted, halt_reason = True, detail
+                            break
                     else:
                         stopped = True
                         break
-            state['status'] = 'failed' if stopped else 'idle'
+            if stopped:
+                state['status'] = 'failed'
+            elif halted:
+                state['status'] = 'idle'
+                state['message'] = f'已停止本次：{halt_reason}' if halt_reason else '已停止本次'
+            else:
+                state['status'] = 'idle'
             return {'state': state['status']}
         finally:
             with self.lock:
@@ -710,7 +726,8 @@ class CouponAutoScheduler:
                 prepared = self.coupon_uses.prepare(login_id, item['id'])
             except CouponUseError as error:
                 if error.code in SKIP_ERROR_CODES:
-                    return 'skip', f'prepare:{error.code}'
+                    outcome = 'skip-halt' if error.code in HALT_SKIP_CODES else 'skip'
+                    return outcome, f'prepare:{error.code}'
                 if error.code == 'RESULT_UNKNOWN':
                     state.setdefault('unknown', []).append(item['id'])
                 message = (f'{error} ({error.code})'
@@ -737,8 +754,10 @@ class CouponAutoScheduler:
                 requires_sms = prepared.get('requires_sms')
                 code = ''
                 if requires_sms:
+                    self._wait_sms_cooldown()
                     stage = 'sms'
                     self.coupon_uses.sms(operation_id)
+                    self.last_sms_at = time.monotonic()
                     code = self._wait_for_sms(
                         operation_id, self.settings(login_id)['sms_timeout_seconds'])
                     if code is None:
@@ -763,7 +782,8 @@ class CouponAutoScheduler:
             except CouponUseError as error:
                 self.coupon_uses.abandon(operation_id)
                 if error.code in SKIP_ERROR_CODES:
-                    return 'skip', f'{stage}:{error.code}'
+                    outcome = 'skip-halt' if error.code in HALT_SKIP_CODES else 'skip'
+                    return outcome, f'{stage}:{error.code}'
                 if error.code == 'RESULT_UNKNOWN':
                     state.setdefault('unknown', []).append(item['id'])
                 message = (f'{error} ({error.code})'
@@ -789,6 +809,14 @@ class CouponAutoScheduler:
         finally:
             state['in_flight'] = ''
             self._save(force=confirmed)
+
+    def _wait_sms_cooldown(self):
+        last = self.last_sms_at
+        if not last:
+            return
+        remaining = SMS_COOLDOWN_SECONDS - (time.monotonic() - last)
+        if remaining > 0:
+            self.sleep(remaining)
 
     def _wait_for_sms(self, operation_id, timeout):
         deadline = time.monotonic() + timeout

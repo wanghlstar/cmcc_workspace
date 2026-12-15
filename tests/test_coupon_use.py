@@ -825,6 +825,8 @@ class CouponUseTests(unittest.TestCase):
                 self.env.sdk_calls.clear()
                 self.manager.data.clear()
                 self.storage.data.clear()
+                self.manager.device_states.clear()
+                self.storage.activities.pop('coupon-wallet-device', None)
                 self.env.sdk_status = 1
                 self.env.sdk_token = 'official-risk-' + kind
                 if kind == 'flow':
@@ -841,6 +843,8 @@ class CouponUseTests(unittest.TestCase):
                 self.assertEqual(len(self.env.final_calls), 1)
                 self.assertNotIn(self.env.sdk_token, json.dumps(self.storage.data))
                 self.assertNotIn(self.env.sdk_token, json.dumps(self.manager.data))
+                self.assertEqual(self.storage.activities['coupon-wallet-device'][LOGIN]['token'],
+                                 self.env.sdk_token)
 
     def test_auto_confirm_device_fingerprint_failure_prevents_submission(self):
         self.env.flow()
@@ -864,6 +868,28 @@ class CouponUseTests(unittest.TestCase):
         self.assertEqual(self.env.final_calls, [])
         self.assertEqual(len([call for call in self.env.sdk_calls if call[1] == DEVICE_SERVER]), 1)
 
+    def test_auto_confirm_device_auth_rejection_requires_login_and_forgets_stored_state(self):
+        self.env.flow()
+        preview = self.prepare()
+        self.manager.sms(preview['operation_id'])
+        self.assertEqual(self.manager.auto_confirm(preview['operation_id'], sms_code='123456')['state'], 'accepted')
+        self.assertIn(LOGIN, self.storage.activities['coupon-wallet-device'])
+        persisted = deepcopy(self.storage.activities['coupon-wallet-device'])
+        persisted[LOGIN]['token'] = ''
+        self.storage.activities['coupon-wallet-device'] = persisted
+        restarted = CouponUseManager(self.env.provider, self.storage)
+        self.manager = restarted
+        self.env.row.update(pCardNo='second-private-exchange-code')
+        self.env.sdk_status = -3
+        second = self.prepare()
+        self.manager.sms(second['operation_id'])
+        with self.assertRaises(CouponUseError) as caught:
+            self.manager.auto_confirm(second['operation_id'], sms_code='123456')
+        self.assertEqual((caught.exception.code, caught.exception.status), ('COUPON_LOGIN_REQUIRED', 401))
+        self.assertEqual(len(self.env.final_calls), 1)
+        self.assertNotIn(LOGIN, self.storage.activities['coupon-wallet-device'])
+        self.assertNotIn(LOGIN, self.manager.device_states)
+
     def test_auto_confirm_device_network_failure_stops_without_submission(self):
         self.env.flow()
         preview = self.prepare()
@@ -882,6 +908,7 @@ class CouponUseTests(unittest.TestCase):
                 self.storage.data.clear()
                 self.storage.activities.clear()
                 self.manager.data.clear()
+                self.manager.device_states.clear()
                 self.manager.operations.clear()
                 self.env = Environment(self.storage)
                 import features.coupons.use as coupon_use
@@ -897,6 +924,67 @@ class CouponUseTests(unittest.TestCase):
                 self.assertEqual((caught.exception.code, caught.exception.status),
                                  ('UPSTREAM_HTTP', 502))
                 self.assertEqual(self.env.final_calls, [])
+
+    def test_auto_confirm_reuses_persisted_device_state_across_restart(self):
+        self.env.flow()
+        preview = self.prepare()
+        self.manager.sms(preview['operation_id'])
+        first = self.manager.auto_confirm(preview['operation_id'], sms_code='123456')
+        self.assertEqual(first['state'], 'accepted')
+        self.assertEqual(len([call for call in self.env.sdk_calls if call[1] == DEVICE_SERVER]), 1)
+        token = self.env.sdk_token
+        self.assertEqual(self.storage.activities['coupon-wallet-device'][LOGIN]['token'], token)
+
+        restarted = CouponUseManager(self.env.provider, self.storage)
+        self.assertEqual(restarted.device_states[LOGIN]['token'], token)
+        self.manager = restarted
+        self.env.row.update(pCardNo='second-private-exchange-code')
+        second = self.prepare()
+        self.manager.sms(second['operation_id'])
+        result = self.manager.auto_confirm(second['operation_id'], sms_code='123456')
+        self.assertEqual(result['state'], 'accepted')
+        self.assertEqual(len([call for call in self.env.sdk_calls if call[1] == DEVICE_SERVER]), 1)
+        self.assertEqual(len(self.env.final_calls), 2)
+        second_session = self.env.sessions[-1]
+        self.assertEqual(next(c.value for c in second_session.cookies.jar
+                              if c.name == 'stc-rrt-token'), token)
+        self.assertNotIn(token, json.dumps(self.manager.data))
+        self.assertNotIn(token, json.dumps(self.storage.data))
+
+    def test_auto_confirm_continues_when_device_state_save_fails(self):
+        self.env.flow()
+        original = self.storage.save_activity_data
+        def failing_save(scope, data):
+            if scope == 'coupon-wallet-device':
+                raise OSError('device storage unavailable')
+            return original(scope, data)
+        self.storage.save_activity_data = failing_save
+        preview = self.prepare()
+        self.manager.sms(preview['operation_id'])
+        with self.assertLogs('features.coupons.use', level='WARNING') as logged:
+            result = self.manager.auto_confirm(preview['operation_id'], sms_code='123456')
+        self.assertEqual(result['state'], 'accepted')
+        self.assertEqual(len(self.env.final_calls), 1)
+        self.assertNotIn('coupon-wallet-device', self.storage.activities)
+        self.assertEqual(self.manager.device_states[LOGIN]['token'], self.env.sdk_token)
+        self.assertTrue(any('OSError' in line for line in logged.output))
+        self.assertFalse(any(self.env.sdk_token in line for line in logged.output))
+
+    def test_forget_removes_stored_device_state_without_other_account_coupon_data(self):
+        self.env.flow()
+        preview = self.prepare()
+        self.manager.sms(preview['operation_id'])
+        self.assertEqual(self.manager.auto_confirm(preview['operation_id'], sms_code='123456')['state'], 'accepted')
+        key = hashlib.sha256(json.dumps(['other-account', self.env.coupon_id],
+            ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
+        self.storage.data[key] = {'state': 'accepted', 'login_id': 'other-account'}
+        self.manager.data[key] = deepcopy(self.storage.data[key])
+        self.assertIn(LOGIN, self.storage.activities['coupon-wallet-device'])
+        self.manager.forget(LOGIN)
+        self.assertNotIn(LOGIN, self.storage.activities['coupon-wallet-device'])
+        self.assertNotIn(LOGIN, self.manager.device_states)
+        self.assertIn(key, self.storage.data)
+        self.assertEqual(self.manager.data[key]['login_id'], 'other-account')
 
     def test_sdk_request_reuses_wallet_login_cookie_and_restores_business_headers(self):
         preview = self.prepare()

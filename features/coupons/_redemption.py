@@ -232,10 +232,12 @@ class CouponRedemptionMixin:
                 return dict(operation.result)
             operation.current()
             try:
-                device = CouponDevice(operation.login_id, operation.client)
+                device = CouponDevice(operation.login_id, operation.client,
+                    state=self._device_state(operation.login_id) or None)
                 token = device.prepare()
             except CouponDeviceError as error:
                 if error.status == -3:
+                    self._forget_device_state(operation.login_id)
                     raise CouponUseError(str(error), 'COUPON_LOGIN_REQUIRED', 401) from error
                 if error.code == 'RISK_RATE_LIMITED' or error.status == -800:
                     raise CouponUseError(str(error), 'RATE_LIMITED', 429) from error
@@ -247,6 +249,7 @@ class CouponRedemptionMixin:
             except Exception as error:
                 logging.getLogger(__name__).warning('coupon_device_risk_failed %s', type(error).__name__)
                 raise CouponUseError('官方用券校验失败，请稍后重试。', 'UPSTREAM_HTTP', 502) from error
+            self._save_device_state(operation.login_id, device)
             operation.risk_token = token
             operation.sdk_bound = True
             operation.risk_user_agent = operation.client.headers.get('User-Agent', '')

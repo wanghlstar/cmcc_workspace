@@ -54,6 +54,8 @@ from ._common import (
 from ._orders import CouponOrdersMixin
 from ._redemption import CouponRedemptionMixin
 
+DEVICE_SCOPE = 'coupon-wallet-device'
+
 __all__ = (
     'CouponAlipay',
     'CouponCashierH5',
@@ -92,6 +94,19 @@ class CouponUseManager(CouponOrdersMixin, CouponRedemptionMixin):
             except (LoginStorageError, ValueError) as error:
                 self.load_error = str(error)
         self.data = saved or {}
+        self.device_states, self.device_load_error = {}, ''
+        if storage is not None and callable(getattr(storage, 'load_activity_data', None)):
+            try:
+                loaded = storage.load_activity_data(DEVICE_SCOPE)
+                if loaded is not None:
+                    if not isinstance(loaded, dict) or any(
+                            not isinstance(key, str) or not isinstance(value, dict)
+                            for key, value in loaded.items()):
+                        raise ValueError('设备凭据记录格式无效，已保留原数据库。')
+                    self.device_states = deepcopy(loaded)
+            except Exception as error:
+                self.device_states = {}
+                self.device_load_error = str(error) or '设备凭据读取失败'
         self.reminders = CouponReminders(storage)
         self.recharge_devices = recharge_devices if recharge_devices is not None else RechargeDevices(storage)
         self.recharge_captcha=recharge_captcha
@@ -132,6 +147,45 @@ class CouponUseManager(CouponOrdersMixin, CouponRedemptionMixin):
         if self.storage is not None:
             self.storage.save_coupon_use_data(pruned)
         self.data = pruned
+
+    def _device_state(self, login_id):
+        with self.lock:
+            return deepcopy(self.device_states.get(login_id))
+
+    def _write_device_states(self, updated):
+        if self.device_load_error:
+            return False
+        if self.storage is not None and callable(getattr(self.storage, 'save_activity_data', None)):
+            try:
+                self.storage.save_activity_data(DEVICE_SCOPE, deepcopy(updated))
+            except Exception as error:
+                logger.warning('coupon_device_state_save_failed %s', type(error).__name__)
+                return False
+        return True
+
+    def _save_device_state(self, login_id, device):
+        if self.device_load_error:
+            return False
+        state = deepcopy(device.export_state())
+        with self.lock:
+            updated = deepcopy(self.device_states)
+            updated[login_id] = state
+            saved = self._write_device_states(updated)
+            self.device_states = updated
+            return saved
+
+    def _forget_device_state(self, login_id):
+        with self.lock:
+            if self.device_load_error:
+                self.device_states.pop(login_id, None)
+                return False
+            if login_id not in self.device_states:
+                return True
+            updated = deepcopy(self.device_states)
+            updated.pop(login_id, None)
+            saved = self._write_device_states(updated)
+            self.device_states = updated
+            return saved
 
     def _expire_pending(self):
         now = time.time()
@@ -338,6 +392,7 @@ class CouponUseManager(CouponOrdersMixin, CouponRedemptionMixin):
             }
             if len(filtered) != len(self.data):
                 self._save(filtered)
+            self._forget_device_state(login_id)
         self.reminders.forget(login_id)
         self.recharge_devices.forget(login_id)
 

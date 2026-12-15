@@ -47,6 +47,7 @@ import {
   cleanCouponText,
 } from './CouponSection';
 import type { CouponViewModel } from './CouponSection';
+import { CouponAutoPanel } from './CouponAutoPanel';
 import { CouponUseModal } from './CouponUseModal';
 import type { CouponModalMode } from './CouponUseModal';
 import { CouponProgressConsole } from './CouponProgressConsole';
@@ -85,6 +86,7 @@ export function CouponsPage() {
   const [syncText, setSyncText] = useState('选择账号后查询卡券。');
   const [notices, setNotices] = useState<CouponNoticesResponse | null>(null);
   const [smsHookOpen, setSmsHookOpen] = useState(false);
+  const [autoOpen, setAutoOpen] = useState(false);
   const [smsHook, setSmsHook] = useState<CouponSmsWebhookConfig | null>(null);
   const [smsHookError, setSmsHookError] = useState('');
   const [smsHookLoading, setSmsHookLoading] = useState(false);
@@ -571,6 +573,7 @@ export function CouponsPage() {
             <Button onClick={() => void openSmsHook()}>
               短信自动接收
             </Button>
+            <Button onClick={() => setAutoOpen(true)}>自动兑换</Button>
             <Button
               icon={<ReloadOutlined />}
               loading={loading}
@@ -940,6 +943,8 @@ export function CouponsPage() {
           </Flex>
         )}
       </Modal>
+
+      <CouponAutoPanel open={autoOpen} accounts={accounts} onClose={() => setAutoOpen(false)} />
 
       <CouponUseModal
         mode={modalMode}

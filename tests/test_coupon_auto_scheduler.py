@@ -482,6 +482,36 @@ class CouponAutoRunTests(unittest.TestCase):
         self.assertEqual([row['status'] for row in state['history']],
                          ['skipped', 'success'])
 
+    def test_confirm_errors_and_unknown_results_abandon_operation(self):
+        class AbandonUses(FakeUses):
+            def __init__(self, mode):
+                super().__init__()
+                self.mode = mode
+
+            def prepare(self, login_id, coupon_id):
+                self.calls.append(('prepare', coupon_id))
+                return {'operation_id': 'op-1'}
+
+            def confirm(self, operation_id, sms_code=''):
+                self.calls.append(('confirm', operation_id, sms_code))
+                if self.mode == 'stop':
+                    raise CouponUseError('请求频繁', 'RATE_LIMITED')
+                if self.mode == 'skip':
+                    raise CouponUseError('需人工验证', 'VERIFICATION_REQUIRED')
+                return {'state': 'unknown', 'message': '待核实'}
+
+        for mode, expected_status, expected_result in (
+                ('stop', 'failed', {'state': 'failed'}),
+                ('skip', 'idle', {'state': 'idle'}),
+                ('unknown', 'failed', {'state': 'failed'})):
+            with self.subTest(mode=mode):
+                uses = AbandonUses(mode)
+                scheduler = self._scheduler(uses)
+                result = scheduler.run_account('acc-1')
+                self.assertEqual(result, expected_result)
+                self.assertEqual(uses.abandoned, ['op-1'])
+                self.assertEqual(scheduler._state('acc-1')['status'], expected_status)
+
     def test_sms_timeout_abandons_and_stops(self):
         class TimeoutUses(FakeUses):
             def prepare(self, login_id, coupon_id):

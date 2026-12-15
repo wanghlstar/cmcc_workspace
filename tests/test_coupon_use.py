@@ -857,6 +857,32 @@ class CouponUseTests(unittest.TestCase):
         self.assertEqual(self.env.final_calls, [])
         self.assertEqual(len([call for call in self.env.sdk_calls if call[1] == DEVICE_SERVER]), 1)
 
+    def test_device_fingerprint_config_loads_and_validates(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'accounts.sqlite3').touch()
+            self.storage.path = root / 'accounts.sqlite3'
+            payload = {
+                'login_id': LOGIN, 'lid': 'l' * 72, 'lid_type': 1,
+                'fields': {'ua': 'fixture-ua', 'res': '393;851'},
+            }
+            config = root / 'coupon-device-fingerprint.json'
+            config.write_text(json.dumps(payload), encoding='utf-8')
+
+            state, provider = self.manager._device_fingerprint(LOGIN)
+
+            self.assertEqual(state['account_key'], LOGIN)
+            self.assertEqual(state['lid'], 'l' * 72)
+            self.assertEqual(state['lid_type'], 1)
+            self.assertEqual(provider(), {'ua': 'fixture-ua', 'res': '393;851'})
+            self.assertIsNone(self.manager._device_fingerprint('other-login')[0])
+
+            payload['fields']['lid'] = 'not-allowed'
+            config.write_text(json.dumps(payload), encoding='utf-8')
+            self.assertIsNone(self.manager._device_fingerprint(LOGIN)[0])
+
     def test_auto_confirm_device_rate_limit_stops_without_submission(self):
         self.env.flow()
         self.env.sdk_status = -800

@@ -232,8 +232,10 @@ class CouponRedemptionMixin:
                 return dict(operation.result)
             operation.current()
             try:
+                fallback_state, fingerprint_provider = self._device_fingerprint(operation.login_id)
                 device = CouponDevice(operation.login_id, operation.client,
-                    state=self._device_state(operation.login_id) or None)
+                    state=self._device_state(operation.login_id) or fallback_state,
+                    fingerprint_provider=fingerprint_provider)
                 token = device.prepare()
             except CouponDeviceError as error:
                 if error.status == -3:

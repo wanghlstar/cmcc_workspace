@@ -12,6 +12,7 @@ import json
 import logging
 import re
 import socket
+from pathlib import Path
 from threading import RLock
 import time
 from types import SimpleNamespace
@@ -31,6 +32,7 @@ from features.coupons.client import (
 )
 from features.coupons.alipay import CouponAlipay
 from features.coupons.cashier_h5 import CouponCashierH5
+from features.coupons.device import APP_ID, DOMAIN
 from workspace.accounts.login import AppLoginSession
 from workspace.accounts.storage import LoginStorageError
 
@@ -151,6 +153,33 @@ class CouponUseManager(CouponOrdersMixin, CouponRedemptionMixin):
     def _device_state(self, login_id):
         with self.lock:
             return deepcopy(self.device_states.get(login_id))
+
+    def _device_fingerprint(self, login_id):
+        storage_path = getattr(self.storage, 'path', None)
+        if storage_path is None:
+            return None, None
+        path = Path(storage_path).parent / 'coupon-device-fingerprint.json'
+        try:
+            data = json.loads(path.read_text('utf-8'))
+        except (OSError, ValueError):
+            return None, None
+        if not isinstance(data, dict) or data.get('login_id') != login_id:
+            return None, None
+        fields, lid = data.get('fields'), data.get('lid')
+        lid_type = data.get('lid_type', 1)
+        forbidden = {'lid', 'lidType', 'cache', 'appKey', 'appId'}
+        if (not isinstance(fields, dict) or not fields
+                or any(key in fields for key in forbidden)
+                or not isinstance(lid, str) or not lid
+                or type(lid_type) not in (int, str)):
+            return None, None
+        state = {'account_key': login_id, 'domain': DOMAIN, 'app_id': APP_ID,
+                 'lid': lid, 'lid_type': lid_type, 'token': ''}
+
+        def provider():
+            return dict(fields)
+
+        return state, provider
 
     def _write_device_states(self, updated):
         if self.device_load_error:

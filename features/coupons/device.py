@@ -132,7 +132,10 @@ class CouponDevice:
                     self.client.cookies.jar.clear(cookie.domain, cookie.path, cookie.name)
 
     def _request(self, payload):
-        headers = {'User-Agent': self.client.headers.get('User-Agent', ''),
+        user_agent = payload.get('ua')
+        if not isinstance(user_agent, str) or not user_agent:
+            user_agent = self.client.headers.get('User-Agent', '')
+        headers = {'User-Agent': user_agent,
                    'Accept': 'application/json, text/plain, */*',
                    'appId': APP_ID, 'param': encode_param(payload)}
         if self.client.headers.get('Referer'):

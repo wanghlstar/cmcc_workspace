@@ -20,38 +20,6 @@ function commonShellMocks(url: string): Response | null {
   if (url === '/api/navigation/issues') return jsonResponse({ counts: {} });
   if (url === '/api/network') return jsonResponse({ endpoints: [], access_mode: 'local' });
   if (url === '/api/updates') return jsonResponse({ status: 'up_to_date', current_version: '2.1.0' });
-  if (url === '/api/coupons/auto') {
-    return jsonResponse({
-      accounts: {
-        'acc-1': {
-          settings: {
-            enabled: false,
-            clock: '08:00',
-            flow_cap_mb: 500,
-            small_max_mb: 100,
-            small_limit: 2,
-            large_limit: 1,
-            fee_amount: '10',
-            sms_timeout_seconds: 120,
-          },
-          state: {
-            date: '2026-12-15',
-            flow_used_mb: 0,
-            small_count: 0,
-            large_count: 0,
-            status: 'idle',
-            message: '尚未执行',
-            last_run_at: null,
-            unknown: [],
-            in_flight: '',
-            schedule_date: '2026-12-15',
-            history: [],
-          },
-        },
-      },
-      wecom: { configured: false, masked: '' },
-    });
-  }
   return null;
 }
 
@@ -278,6 +246,39 @@ describe('CouponsPage rendering optimization', () => {
       const url = typeof input === 'string' ? input : input.toString();
       const shell = commonShellMocks(url);
       if (shell) return shell;
+      if (url === '/api/coupons/auto') {
+        return jsonResponse({
+          accounts: {
+            'acc-1': {
+              settings: {
+                enabled: false,
+                clock: '08:00',
+                flow_cap_mb: 500,
+                small_max_mb: 100,
+                small_limit: 2,
+                large_limit: 1,
+                fee_amount: '10',
+                sms_timeout_seconds: 120,
+              },
+              state: {
+                date: '2026-12-15',
+                flow_used_mb: 0,
+                small_count: 0,
+                large_count: 0,
+                last_run_at: null,
+                last_source: '',
+                status: 'idle',
+                message: '尚未执行',
+                unknown: [],
+                in_flight: '',
+                schedule_date: '2026-12-15',
+                history: [],
+              },
+            },
+          },
+          wecom: { configured: false, masked: '' },
+        });
+      }
       if (url === '/api/coupons/accounts') {
         return jsonResponse({
           accounts: [
@@ -313,7 +314,7 @@ describe('CouponsPage rendering optimization', () => {
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('自动兑换')).toBeInTheDocument();
     expect(await within(dialog).findByText('企业微信通知')).toBeInTheDocument();
-    expect(within(dialog).getByText('当天用量与最近状态')).toBeInTheDocument();
+    expect(await within(dialog).findByText('当天用量与最近状态')).toBeInTheDocument();
 
     fireEvent.click(within(dialog).getByRole('button', { name: '关闭' }));
 

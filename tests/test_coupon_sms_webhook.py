@@ -5,7 +5,7 @@ from pathlib import Path
 from threading import Lock
 from types import SimpleNamespace
 
-from features.coupons.sms_webhook import CouponSmsWebhook, extract_verification_code
+from features.coupons.sms_webhook import CouponSmsWebhook, extract_verification_code, masked_phone_from_text
 from workspace.accounts.storage import DatabaseLoginStorage
 from features.coupons.use import CouponUseError, CouponUseManager
 
@@ -76,6 +76,16 @@ class CouponSmsWebhookTests(unittest.TestCase):
         with self.assertRaises(CouponUseError) as missing:
             self.manager.receive_sms('验证码 123456', operation_id='missing')
         self.assertEqual(missing.exception.code, 'SMS_OPERATION_MISSING')
+
+    def test_masked_phone_from_text_extracts_forwarded_masked_number(self):
+        self.assertEqual(masked_phone_from_text('号码136****8927兑换'), '136****8927')
+
+    def test_masked_phone_from_text_returns_empty_for_multiple_numbers(self):
+        self.assertEqual(masked_phone_from_text('号码136****8927 和 139****0002'), '')
+        self.assertEqual(masked_phone_from_text('号码136****8927 或 138****8927'), '')
+
+    def test_masked_phone_from_text_ignores_plain_eleven_digit_numbers(self):
+        self.assertEqual(masked_phone_from_text('号码13600008927兑换'), '')
 
     def test_requires_a_requested_sms_and_rejects_duplicate_codes_in_text(self):
         operation = live_operation(sms_sent=False)
@@ -151,6 +161,69 @@ class CouponSmsWebhookRouteTests(unittest.TestCase):
         )
         self.assertEqual(accepted.status_code, 200)
         self.assertEqual(second.sms_code, '654321')
+
+    def test_masked_phone_in_body_matches_waiting_operation_when_title_is_wrong(self):
+        record = self.app.extensions['unified_logins'].remember(
+            '13600008927', 'JSESSIONID=fixture', {}, '', name='工作台备注',
+        )
+        operation = live_operation('op-1', '13600008927')
+        operation.login_id = record.id
+        self.app.extensions['coupon_uses'].operations[operation.id] = operation
+        accepted = self.client.post(
+            '/api/coupons/sms-hook',
+            json={'text': '号码136****8927兑换，验证码 123456', 'title': '13700000000'},
+            headers={'Authorization': 'Bearer ' + self.hook.token},
+        )
+        self.assertEqual(accepted.status_code, 200)
+        self.assertTrue(accepted.get_json()['accepted'])
+        self.assertEqual(operation.sms_code, '123456')
+
+    def test_masked_phone_in_body_disambiguates_two_waiting_operations(self):
+        first = live_operation('op-1', '13600008927')
+        second = live_operation('op-2', '13900000002')
+        self.app.extensions['coupon_uses'].operations[first.id] = first
+        self.app.extensions['coupon_uses'].operations[second.id] = second
+        accepted = self.client.post(
+            '/api/coupons/sms-hook',
+            json={'text': '号码136****8927兑换，验证码 123456'},
+            headers={'Authorization': 'Bearer ' + self.hook.token},
+        )
+        self.assertEqual(accepted.status_code, 200)
+        self.assertEqual(first.sms_code, '123456')
+        self.assertEqual(second.sms_code, '')
+
+    def test_masked_phone_retry_keeps_original_error_when_retry_fails(self):
+        first = live_operation('op-1', '13600008927')
+        second = live_operation('op-2', '13600008927')
+        self.app.extensions['coupon_uses'].operations[first.id] = first
+        self.app.extensions['coupon_uses'].operations[second.id] = second
+        denied = self.client.post(
+            '/api/coupons/sms-hook',
+            json={'text': '号码136****8927兑换，验证码 123456', 'title': '13700000000'},
+            headers={'Authorization': 'Bearer ' + self.hook.token},
+        )
+        self.assertEqual(denied.status_code, 404)
+        self.assertEqual(denied.get_json()['code'], 'SMS_OPERATION_MISSING')
+        denied = self.client.post(
+            '/api/coupons/sms-hook',
+            json={'text': '号码136****8927兑换，验证码 123456'},
+            headers={'Authorization': 'Bearer ' + self.hook.token},
+        )
+        self.assertEqual(denied.status_code, 409)
+        self.assertEqual(denied.get_json()['code'], 'SMS_OPERATION_AMBIGUOUS')
+
+    def test_masked_phone_in_body_does_not_retry_other_errors(self):
+        first = live_operation('op-1', '13600008927')
+        second = live_operation('op-2', '13900000002')
+        self.app.extensions['coupon_uses'].operations[first.id] = first
+        self.app.extensions['coupon_uses'].operations[second.id] = second
+        invalid = self.client.post(
+            '/api/coupons/sms-hook',
+            json={'text': '号码136****8927兑换'},
+            headers={'Authorization': 'Bearer ' + self.hook.token},
+        )
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(invalid.get_json()['code'], 'SMS_CODE_MISSING')
 
 
 if __name__ == '__main__':

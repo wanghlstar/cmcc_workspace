@@ -12,7 +12,7 @@ from features.coupons.client import CouponError, SORTS as COUPON_SORTS
 from features.coupons.native_captcha import RechargeCaptcha
 from features.coupons.native_device import NativeRechargeDevices
 from features.coupons.notices import CouponNotices
-from features.coupons.sms_webhook import CouponSmsWebhook
+from features.coupons.sms_webhook import CouponSmsWebhook, masked_phone_from_text
 from features.coupons.use import CouponUseError, CouponUseManager
 from workspace.accounts.login import AppCredentialError, AppLoginError
 from workspace.ui_assets import render_ui_page
@@ -129,14 +129,26 @@ def register_coupons(app, coordinator, *, database, credential_cache):
                 if remark.strip() in (account.get('name'), account.get('phone_masked')):
                     login_id = account['id']
                     break
+        sender = sender if isinstance(sender, str) else ''
+        operation_id = operation_id if isinstance(operation_id, str) and operation_id else None
+        phone = phone if isinstance(phone, str) else None
         try:
             result = coupon_uses.receive_sms(
-                content, sender=sender if isinstance(sender, str) else '',
-                operation_id=operation_id if isinstance(operation_id, str) and operation_id else None,
-                phone=phone if isinstance(phone, str) else None,
+                content, sender=sender, operation_id=operation_id, phone=phone,
                 login_id=login_id,
             )
         except CouponUseError as error:
+            if error.code in ('SMS_OPERATION_MISSING', 'SMS_OPERATION_AMBIGUOUS'):
+                body_phone = masked_phone_from_text(content)
+                if body_phone and body_phone != phone:
+                    try:
+                        result = coupon_uses.receive_sms(
+                            content, sender=sender, operation_id=operation_id,
+                            phone=body_phone, login_id=None,
+                        )
+                    except CouponUseError:
+                        return jsonify(error=str(error), code=error.code), error.status
+                    return jsonify(result), 200
             return jsonify(error=str(error), code=error.code), error.status
         return jsonify(result), 200
 

@@ -16,6 +16,7 @@ _STRONG_CODE_RE = re.compile(
 )
 _SIX_DIGIT_RE = re.compile(r'(?<!\d)(\d{6})(?!\d)')
 _SENTENCE_END_RE = re.compile(r'[。！？!?\n；;]')
+_MASKED_PHONE_RE = re.compile(r'(?<!\d)(1[3-9]\d\*{2,6}\d{4})(?!\d)')
 
 
 def _standalone_six_digits(text):
@@ -46,6 +47,11 @@ def extract_verification_code(content) -> str:
         return ''
     code = next(iter(six_digits))
     return code if not strong else ''
+
+
+def masked_phone_from_text(content):
+    found = sorted(set(_MASKED_PHONE_RE.findall(str(content or ''))))
+    return found[0] if len(found) == 1 else ''
 
 
 class CouponSmsWebhook:

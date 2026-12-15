@@ -16,7 +16,7 @@ _STRONG_CODE_RE = re.compile(
 )
 _SIX_DIGIT_RE = re.compile(r'(?<!\d)(\d{6})(?!\d)')
 _SENTENCE_END_RE = re.compile(r'[。！？!?\n；;]')
-_MASKED_PHONE_RE = re.compile(r'(?<!\d)(1[3-9]\d\*{2,6}\d{4})(?!\d)')
+_MASKED_PHONE_RE = re.compile(r'(?<!\d)(1[3-9]\d\*{4}\d{4})(?!\d)')
 
 
 def _standalone_six_digits(text):

@@ -87,6 +87,10 @@ class CouponSmsWebhookTests(unittest.TestCase):
     def test_masked_phone_from_text_ignores_plain_eleven_digit_numbers(self):
         self.assertEqual(masked_phone_from_text('号码13600008927兑换'), '')
 
+    def test_masked_phone_from_text_requires_exactly_four_stars(self):
+        self.assertEqual(masked_phone_from_text('136**8927'), '')
+        self.assertEqual(masked_phone_from_text('136*****8927'), '')
+
     def test_requires_a_requested_sms_and_rejects_duplicate_codes_in_text(self):
         operation = live_operation(sms_sent=False)
         self.manager.operations[operation.id] = operation

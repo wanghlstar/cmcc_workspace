@@ -725,6 +725,7 @@ class CouponAutoScheduler:
                 requires_sms = prepared.get('requires_sms')
                 code = ''
                 if requires_sms:
+                    self.coupon_uses.sms(operation_id)
                     code = self._wait_for_sms(
                         operation_id, self.settings(login_id)['sms_timeout_seconds'])
                     if code is None:

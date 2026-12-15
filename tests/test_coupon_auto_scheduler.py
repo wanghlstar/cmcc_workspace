@@ -307,7 +307,8 @@ class CouponAutoSchedulerStoreTests(unittest.TestCase):
 class FakeUses:
     def __init__(self):
         self.calls = []
-        self.sms = []
+        self.sms_polls = []
+        self.sms_requests = []
         self.abandoned = []
 
     def busy_login(self, login_id):
@@ -325,10 +326,14 @@ class FakeUses:
         return {'operation_id': 'op-1', 'requires_sms': True,
                 'coupon_name': '100MB流量日包券'}
 
+    def sms(self, operation_id):
+        self.sms_requests.append(operation_id)
+        return {'message': '验证码已发送'}
+
     def sms_status(self, operation_id):
-        self.sms.append(operation_id)
-        return {'received': len(self.sms) >= 2,
-                'sms_code': '123456' if len(self.sms) >= 2 else ''}
+        self.sms_polls.append(operation_id)
+        return {'received': len(self.sms_polls) >= 2,
+                'sms_code': '123456' if len(self.sms_polls) >= 2 else ''}
 
     def abandon(self, operation_id):
         self.abandoned.append(operation_id)
@@ -371,7 +376,8 @@ class CouponAutoRunTests(unittest.TestCase):
             ('prepare', 'a' * 24),
             ('confirm', 'op-1', '123456'),
         ])
-        self.assertEqual(uses.sms, ['op-1', 'op-1'])
+        self.assertEqual(uses.sms_requests, ['op-1'])
+        self.assertEqual(uses.sms_polls, ['op-1', 'op-1'])
         self.assertEqual(uses.abandoned, [])
         state = scheduler._state('acc-1')
         self.assertEqual(state['flow_used_mb'], 100)
@@ -721,6 +727,7 @@ class CouponAutoRunTests(unittest.TestCase):
             result = scheduler.run_account('acc-1')
 
         self.assertEqual(result, {'state': 'failed'})
+        self.assertEqual(uses.sms_requests, ['op-aa'])
         self.assertEqual(uses.abandoned, ['op-aa'])
         self.assertEqual([call for call in uses.calls if call[0] == 'confirm'], [])
         state = scheduler._state('acc-1')

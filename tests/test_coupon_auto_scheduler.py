@@ -613,6 +613,45 @@ class CouponAutoRunTests(unittest.TestCase):
         self.assertEqual([row['status'] for row in state['history']],
                          ['skipped', 'success'])
 
+    def test_auto_confirm_stop_codes_stop_account_without_processing_next_coupon(self):
+        class StopUses(FakeUses):
+            def __init__(self, code):
+                super().__init__()
+                self.code = code
+
+            def query(self, login_id, **kwargs):
+                return {'items': [
+                    {'id': 'a' * 24, 'name': '100MB流量日包券', 'category': 'flow',
+                     'use_kind': 'flow', 'status': 'available', 'amount': '100', 'unit': 'MB'},
+                    {'id': 'b' * 24, 'name': '200MB流量日包券', 'category': 'flow',
+                     'use_kind': 'flow', 'status': 'available', 'amount': '200', 'unit': 'MB'},
+                ], 'has_more': False}
+
+            def prepare(self, login_id, coupon_id):
+                self.calls.append(('prepare', coupon_id))
+                return {'operation_id': 'op-' + coupon_id[0]}
+
+            def auto_confirm(self, operation_id, sms_code=''):
+                self.calls.append(('auto_confirm', operation_id, sms_code))
+                raise CouponUseError('官方拒绝本次用券', self.code)
+
+        for code in ('RATE_LIMITED', 'UPSTREAM_NETWORK', 'UPSTREAM_HTTP',
+                     'COUPON_LOGIN_REQUIRED', 'RISK_INITIALIZATION_FAILED', 'RISK_STEP_REQUIRED'):
+            with self.subTest(code=code):
+                uses = StopUses(code)
+                scheduler = self._scheduler(uses)
+                result = scheduler.run_account('acc-1')
+                self.assertEqual(result, {'state': 'failed'})
+                self.assertEqual([call for call in uses.calls if call[0] == 'auto_confirm'],
+                                 [('auto_confirm', 'op-a', '')])
+                self.assertNotIn(('prepare', 'b' * 24), uses.calls)
+                self.assertEqual(uses.abandoned, ['op-a'])
+                state = scheduler._state('acc-1')
+                self.assertEqual(state['status'], 'failed')
+                self.assertEqual(state['flow_used_mb'], 0)
+                self.assertEqual(state['history'], [])
+                self.assertTrue(state['message'])
+
     def test_confirm_errors_and_unknown_results_abandon_operation(self):
         class AbandonUses(FakeUses):
             def __init__(self, mode):

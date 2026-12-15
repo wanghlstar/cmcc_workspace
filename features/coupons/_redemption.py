@@ -10,6 +10,8 @@ from threading import Lock
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
+from workspace.http_transport import requests
+
 from features.coupons.client import COUPON_PROTOCOLS, ORIGIN, _cbc_encrypt, _item
 from features.coupons.device import CouponDevice, CouponDeviceError
 from features.coupons.native_captcha import RechargeCaptchaError
@@ -229,13 +231,22 @@ class CouponRedemptionMixin:
             if operation.result is not None:
                 return dict(operation.result)
             operation.current()
-            device = CouponDevice(operation.login_id, operation.client)
             try:
+                device = CouponDevice(operation.login_id, operation.client)
                 token = device.prepare()
             except CouponDeviceError as error:
-                raise CouponUseError(str(error), error.code or 'RISK_INITIALIZATION_FAILED', 409) from error
+                if error.status == -3:
+                    raise CouponUseError(str(error), 'COUPON_LOGIN_REQUIRED', 401) from error
+                if error.code == 'RISK_RATE_LIMITED' or error.status == -800:
+                    raise CouponUseError(str(error), 'RATE_LIMITED', 429) from error
+                if error.code in ('FINGERPRINT_REQUIRED', 'RISK_TRANSPORT_REQUIRED'):
+                    raise CouponUseError(str(error), error.code, 409) from error
+                raise CouponUseError(str(error), 'UPSTREAM_HTTP', 502) from error
+            except requests.RequestsError as error:
+                raise CouponUseError('官方用券校验连接失败，请稍后重试。', 'UPSTREAM_NETWORK', 502) from error
             except Exception as error:
-                raise CouponUseError('官方用券校验失败，请稍后重试。', 'RISK_INITIALIZATION_FAILED', 400) from error
+                logging.getLogger(__name__).warning('coupon_device_risk_failed %s', type(error).__name__)
+                raise CouponUseError('官方用券校验失败，请稍后重试。', 'UPSTREAM_HTTP', 502) from error
             operation.risk_token = token
             operation.sdk_bound = True
             operation.risk_user_agent = operation.client.headers.get('User-Agent', '')

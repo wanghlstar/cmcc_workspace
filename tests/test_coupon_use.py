@@ -82,6 +82,7 @@ class Environment:
         self.detail_response = None
         self.final_response, self.final_error, self.before_final = None, None, None
         self.sdk_token, self.sdk_status = 'official-risk-fixture', 1
+        self.sdk_error, self.sdk_response, self.sdk_http_status = None, None, 200
 
     def provider(self, login_id):
         if login_id != LOGIN:
@@ -143,7 +144,11 @@ class Session:
     def request(self, method, url, **options):
         self.env.sdk_calls.append((method, url, deepcopy(self.headers),
             {cookie.name: cookie.value for cookie in self.cookies.jar}, options))
-        return Response({'status': self.env.sdk_status, 'data': self.env.sdk_token})
+        if self.env.sdk_error is not None:
+            raise self.env.sdk_error
+        payload = self.env.sdk_response if self.env.sdk_response is not None else {
+            'status': self.env.sdk_status, 'data': self.env.sdk_token}
+        return Response(payload, status=self.env.sdk_http_status)
 
     def post(self, url, *, json, **options):
         if 'inParam' in json:
@@ -806,6 +811,51 @@ class CouponUseTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, 'FINGERPRINT_REQUIRED')
         self.assertEqual(self.env.final_calls, [])
         self.assertEqual(len([call for call in self.env.sdk_calls if call[1] == DEVICE_SERVER]), 1)
+
+    def test_auto_confirm_device_rate_limit_stops_without_submission(self):
+        self.env.flow()
+        self.env.sdk_status = -800
+        preview = self.prepare()
+        self.manager.sms(preview['operation_id'])
+        with self.assertRaises(CouponUseError) as caught:
+            self.manager.auto_confirm(preview['operation_id'], sms_code='123456')
+        self.assertEqual((caught.exception.code, caught.exception.status), ('RATE_LIMITED', 429))
+        self.assertEqual(self.env.final_calls, [])
+        self.assertEqual(len([call for call in self.env.sdk_calls if call[1] == DEVICE_SERVER]), 1)
+
+    def test_auto_confirm_device_network_failure_stops_without_submission(self):
+        self.env.flow()
+        preview = self.prepare()
+        self.manager.sms(preview['operation_id'])
+        self.env.sdk_error = requests.RequestsError('connection failed')
+        with self.assertRaises(CouponUseError) as caught:
+            self.manager.auto_confirm(preview['operation_id'], sms_code='123456')
+        self.assertEqual((caught.exception.code, caught.exception.status), ('UPSTREAM_NETWORK', 502))
+        self.assertEqual(self.env.final_calls, [])
+        self.assertNotIn('connection failed', str(caught.exception))
+
+    def test_auto_confirm_device_invalid_response_or_status_stops_without_submission(self):
+        for label, patch in (('http', {'sdk_http_status': 503}),
+                             ('payload', {'sdk_response': {'status': 'bad', 'data': 'x'}})):
+            with self.subTest(label=label):
+                self.storage.data.clear()
+                self.storage.activities.clear()
+                self.manager.data.clear()
+                self.manager.operations.clear()
+                self.env = Environment(self.storage)
+                import features.coupons.use as coupon_use
+                coupon_use.CouponClient.side_effect = self.env.client
+                self.manager = CouponUseManager(self.env.provider, self.storage)
+                self.env.flow()
+                for key, value in patch.items():
+                    setattr(self.env, key, value)
+                preview = self.prepare()
+                self.manager.sms(preview['operation_id'])
+                with self.assertRaises(CouponUseError) as caught:
+                    self.manager.auto_confirm(preview['operation_id'], sms_code='123456')
+                self.assertEqual((caught.exception.code, caught.exception.status),
+                                 ('UPSTREAM_HTTP', 502))
+                self.assertEqual(self.env.final_calls, [])
 
     def test_sdk_request_reuses_wallet_login_cookie_and_restores_business_headers(self):
         preview = self.prepare()

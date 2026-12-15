@@ -414,6 +414,61 @@ describe('CouponAutoPanel', () => {
     expect(autoGets).toBe(getsAfterRun + 1);
   });
 
+  it('polls queued post-run snapshots until running completes', async () => {
+    let autoGets = 0;
+    let phase: 'queued' | 'running' | 'success' = 'queued';
+    const calls = mockFetch((call) => {
+      if (call.url === '/api/csrf') return jsonResponse({ csrf_token: 'csrf-auto' });
+      if (call.url === '/api/coupons/auto/run') return jsonResponse({ state: 'queued' });
+      if (call.url === '/api/coupons/auto') {
+        autoGets += 1;
+        if (autoGets === 1) return jsonResponse(makeSnapshot({ status: 'idle', message: '等待执行' }));
+        if (phase === 'queued') return jsonResponse(makeSnapshot({ status: 'queued', message: '等待执行' }));
+        if (phase === 'running') return jsonResponse(makeSnapshot({ status: 'running', message: '执行中' }));
+        return jsonResponse(makeSnapshot({ status: 'success', message: '手动执行完成' }));
+      }
+      return jsonResponse({});
+    });
+
+    renderPanel();
+    await screen.findByText('自动兑换');
+    await waitFor(() => {
+      expect(screen.getByLabelText('执行时间')).toHaveValue('08:00');
+    });
+
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole('button', { name: '立即执行' }));
+    await act(async () => {
+      await flushPromises();
+    });
+    expect(calls.filter((call) => call.url === '/api/coupons/auto/run')).toHaveLength(1);
+    expect(autoGets).toBe(2);
+    expect(screen.getByText(/状态：queued/)).toBeInTheDocument();
+
+    phase = 'running';
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+      await flushPromises();
+    });
+    expect(autoGets).toBe(3);
+    expect(screen.getByText(/状态：running/)).toBeInTheDocument();
+
+    phase = 'success';
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+      await flushPromises();
+    });
+    expect(autoGets).toBe(4);
+    expect(screen.getByText(/状态：success/)).toBeInTheDocument();
+    expect(screen.getByText(/手动执行完成/)).toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(9000);
+      await flushPromises();
+    });
+    expect(autoGets).toBe(4);
+  });
+
   it('does not schedule polling after the modal closes while a run status fetch is in flight', async () => {
     let autoGets = 0;
     let resolvePendingAuto!: (response: Response) => void;

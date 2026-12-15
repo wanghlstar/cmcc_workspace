@@ -220,8 +220,19 @@ class CouponAutoScheduler:
     def run_now(self, login_id):
         _validate_login_id(login_id)
         with self.lock:
+            data = deepcopy(self.data)
+            record_state = self._record(login_id, data)['state']
+            for key, value in STATE_DEFAULTS.items():
+                record_state.setdefault(key, deepcopy(value))
+            record_state['status'] = 'queued'
+            record_state['message'] = '等待执行'
+            if not self._save(data):
+                return {'state': 'stopped'}
             if login_id not in self.queue:
                 self.queue.append(login_id)
+            live_state = self._state(login_id, reset=False)
+            live_state['status'] = 'queued'
+            live_state['message'] = '等待执行'
         return {'state': 'queued'}
 
     def tick(self):

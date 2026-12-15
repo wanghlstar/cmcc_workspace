@@ -111,6 +111,9 @@ class CouponAutoRouteTests(unittest.TestCase):
             repeated = self.client.post('/api/coupons/auto/run', json={'login_id': self.login_id})
             self.assertEqual(repeated.status_code, 200)
         self.assertEqual(self.scheduler.queue, [self.login_id])
+        snapshot = self.client.get('/api/coupons/auto').get_json()
+        state = snapshot['accounts'][self.login_id]['state']
+        self.assertEqual((state['status'], state['message']), ('queued', '等待执行'))
 
     def test_coupon_use_error_keeps_existing_account_error_contract(self):
         with mock.patch.object(

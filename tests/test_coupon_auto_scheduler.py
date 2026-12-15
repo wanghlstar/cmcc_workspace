@@ -142,6 +142,37 @@ class CouponAutoSchedulerStoreTests(unittest.TestCase):
         self.assertEqual(reloaded_state['status'], 'interrupted')
         self.assertTrue(reloaded.settings('acc-1')['enabled'])
 
+    def test_run_now_marks_queued_state_without_changing_schedule_date(self):
+        storage = Storage()
+        scheduler = CouponAutoScheduler(FakeUses(), storage=storage)
+        scheduler.save_settings('acc-1', {'enabled': True, 'clock': '07:30'})
+        scheduler._state('acc-1')['schedule_date'] = '2026-12-14'
+        scheduler._save()
+
+        self.assertEqual(scheduler.run_now('acc-1'), {'state': 'queued'})
+        self.assertEqual(scheduler.run_now('acc-1'), {'state': 'queued'})
+
+        self.assertEqual(scheduler.queue, ['acc-1'])
+        state = scheduler._state('acc-1')
+        self.assertEqual((state['status'], state['message']), ('queued', '等待执行'))
+        self.assertEqual(state['schedule_date'], '2026-12-14')
+        reloaded = CouponAutoScheduler(FakeUses(), storage=storage)
+        reloaded_state = reloaded._state('acc-1')
+        self.assertEqual((reloaded_state['status'], reloaded_state['message']),
+                         ('queued', '等待执行'))
+        self.assertEqual(reloaded_state['schedule_date'], '2026-12-14')
+
+    def test_run_now_save_failure_propagates_without_queueing(self):
+        class Failing(Storage):
+            def save_activity_data(self, scope, data):
+                raise OSError('write failed')
+
+        scheduler = CouponAutoScheduler(FakeUses(), storage=Failing())
+        with self.assertRaises(OSError):
+            scheduler.run_now('acc-1')
+        self.assertEqual(scheduler.queue, [])
+        self.assertNotIn('acc-1', scheduler.data['accounts'])
+
     def test_saves_for_different_accounts_are_isolated(self):
         storage = Storage()
         scheduler = CouponAutoScheduler(None, storage=storage)
@@ -391,6 +422,22 @@ class CouponAutoRunTests(unittest.TestCase):
         state = scheduler._state('acc-1')
         self.assertEqual(state['status'], 'failed')
         self.assertEqual(state['message'], '账号正在其他用券流程中')
+
+    def test_queued_manual_busy_clears_queued_status_and_saves(self):
+        uses = FakeUses()
+        uses.busy_login = mock.Mock(return_value=True)
+        uses.query = mock.Mock(side_effect=AssertionError('query must not run'))
+        scheduler = self._scheduler(uses)
+        self.assertEqual(scheduler.run_now('acc-1'), {'state': 'queued'})
+        self.assertEqual(scheduler._state('acc-1')['status'], 'queued')
+
+        result = scheduler.run_account('acc-1')
+
+        self.assertEqual(result, {'state': 'busy', 'message': '账号正在其他用券流程中'})
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['status'], 'failed')
+        self.assertEqual(state['message'], '账号正在其他用券流程中')
+        uses.query.assert_not_called()
 
     def test_scheduled_busy_sets_retry_without_consuming_schedule_date(self):
         now = [datetime(2026, 12, 14, 8, 5, tzinfo=SHANGHAI)]

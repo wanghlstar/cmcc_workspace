@@ -242,7 +242,8 @@ export function CouponAutoPanel({ open, accounts, onClose }: CouponAutoPanelProp
           const res = await fetchCouponAuto();
           if (!openRef.current || seq !== pollSeqRef.current) return;
           setAutoData(res);
-          if (res.accounts[loginId]?.state.status === 'running') {
+          const status = res.accounts[loginId]?.state.status;
+          if (status === 'running' || status === 'queued') {
             schedulePoll(loginId);
           }
         } catch (err) {
@@ -264,11 +265,11 @@ export function CouponAutoPanel({ open, accounts, onClose }: CouponAutoPanelProp
       const res = await fetchCouponAuto();
       if (!openRef.current) return;
       setAutoData(res);
-      if (res.accounts[loginId]?.state.status === 'running') {
-        schedulePoll(loginId);
-      } else {
+      const status = res.accounts[loginId]?.state.status;
+      if (status !== 'running' && status !== 'queued') {
         setNotice('已提交执行');
       }
+      schedulePoll(loginId);
     } catch (err) {
       if (openRef.current) setError(errorMessage(err));
     } finally {

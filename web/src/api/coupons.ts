@@ -95,6 +95,36 @@ export interface CouponSmsStatus {
   sender?: string;
 }
 
+export interface CouponAutoSettings {
+  enabled: boolean;
+  clock: string;
+  flow_cap_mb: number;
+  small_max_mb: number;
+  small_limit: number;
+  large_limit: number;
+  fee_amount: string;
+  sms_timeout_seconds: number;
+}
+
+export interface CouponAutoState {
+  date: string;
+  flow_used_mb: number;
+  small_count: number;
+  large_count: number;
+  status: string;
+  message: string;
+  last_run_at?: string | null;
+  last_source?: string | null;
+  unknown?: number;
+  in_flight?: boolean;
+  history: Array<Record<string, unknown>>;
+}
+
+export interface CouponAutoResponse {
+  accounts: Record<string, { settings: CouponAutoSettings; state: CouponAutoState }>;
+  wecom: { configured: boolean; masked: string };
+}
+
 export interface CouponConfirmResponse {
   state?: 'accepted' | 'risk_required' | 'verification_required' | 'payment_required' | 'unknown' | string;
   sdk_server?: string;
@@ -217,4 +247,27 @@ export function fetchCouponSmsWebhook(): Promise<CouponSmsWebhookConfig> {
 export function fetchCouponUseSmsStatus(operationId: string): Promise<CouponSmsStatus> {
   const qs = new URLSearchParams({ operation_id: operationId });
   return apiRequest<CouponSmsStatus>(`/api/coupons/use/sms-status?${qs}`);
+}
+
+export function fetchCouponAuto(): Promise<CouponAutoResponse> {
+  return apiRequest<CouponAutoResponse>('/api/coupons/auto');
+}
+
+export function saveCouponAutoSettings(
+  payload: Record<string, unknown>,
+): Promise<CouponAutoResponse> {
+  return apiRequest<CouponAutoResponse>('/api/coupons/auto/settings', { body: payload });
+}
+
+export function runCouponAuto(login_id: string): Promise<{ state: string }> {
+  return apiRequest<{ state: string }>('/api/coupons/auto/run', {
+    body: { login_id },
+  });
+}
+
+export function saveCouponAutoWecom(payload: {
+  url?: string;
+  test?: boolean;
+}): Promise<unknown> {
+  return apiRequest<unknown>('/api/coupons/auto/wecom', { body: payload });
 }

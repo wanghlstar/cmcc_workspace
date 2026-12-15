@@ -2,7 +2,8 @@
 from copy import deepcopy
 from datetime import datetime
 from decimal import Decimal
-from threading import Event, RLock
+from threading import Event, RLock, Thread
+from urllib.parse import parse_qsl, urlsplit
 import logging
 import re
 import time
@@ -11,6 +12,7 @@ from features.coupons._common import CouponUseError
 from features.coupons.auto import (
     DEFAULT_SETTINGS, fee_coupons, flow_amount_mb, pick_flow_coupon,
 )
+from features.coupons.auto_notify import valid_wecom_url
 from recharge.cmcc import SHANGHAI
 
 SCOPE = 'coupon-auto'
@@ -27,7 +29,7 @@ STOP_ERROR_CODES = frozenset((
 STATE_DEFAULTS = {
     'date': '', 'flow_used_mb': 0, 'small_count': 0, 'large_count': 0,
     'last_run_at': None, 'last_source': '', 'status': 'idle', 'message': '',
-    'history': [], 'unknown': [], 'in_flight': '',
+    'history': [], 'unknown': [], 'in_flight': '', 'schedule_date': '',
 }
 
 
@@ -154,6 +156,119 @@ class CouponAutoScheduler:
             if self.storage is not None:
                 self.storage.save_activity_data(SCOPE, deepcopy(self.data if data is None else data))
 
+    @staticmethod
+    def _masked_wecom_url(url):
+        if not valid_wecom_url(url):
+            return ''
+        key = dict(parse_qsl(urlsplit(url).query, keep_blank_values=True)).get('key', '')
+        if len(key) <= 4:
+            return '****'
+        return 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=****' + key[-4:]
+
+    def _wecom_config_locked(self):
+        url = self.data.get('wecom_url', '')
+        masked = self._masked_wecom_url(url)
+        return {'configured': bool(masked), 'masked': masked}
+
+    def wecom_config(self):
+        with self.lock:
+            return self._wecom_config_locked()
+
+    def save_wecom_url(self, url):
+        if not valid_wecom_url(url):
+            raise CouponAutoError('企业微信机器人地址格式无效')
+        with self.lock:
+            data = deepcopy(self.data)
+            data['wecom_url'] = url
+            self._save(data)
+            self.data['wecom_url'] = url
+            return self._wecom_config_locked()
+
+    def test_wecom(self):
+        with self.lock:
+            url = self.data.get('wecom_url', '')
+        if self.notifier is None or not valid_wecom_url(url):
+            return {'ok': False, 'error': '企业微信机器人地址未配置或格式无效'}
+        text = '**卡券自动兑换测试**\n> 企业微信机器人推送配置成功。'
+        try:
+            return self.notifier.send(url, text)
+        except Exception:
+            logging.getLogger(__name__).warning('卡券自动兑换测试推送失败')
+            return {'ok': False, 'error': '企业微信推送请求失败'}
+
+    def snapshot(self, login_ids):
+        accounts = {}
+        with self.lock:
+            for login_id in login_ids:
+                _validate_login_id(login_id)
+                record = self.data['accounts'].get(login_id) or {}
+                settings = {**deepcopy(DEFAULT_SETTINGS), **deepcopy(record.get('settings', {}))}
+                state = deepcopy(STATE_DEFAULTS)
+                state.update(deepcopy(record.get('state', {})))
+                accounts[login_id] = {'settings': settings, 'state': state}
+            wecom = self._wecom_config_locked()
+        return {'accounts': accounts, 'wecom': wecom}
+
+    def run_now(self, login_id):
+        _validate_login_id(login_id)
+        with self.lock:
+            if login_id not in self.queue:
+                self.queue.append(login_id)
+        return {'state': 'queued'}
+
+    def tick(self):
+        with self.lock:
+            queued = self.queue.pop(0) if self.queue else None
+        if queued is not None:
+            return self.run_account(queued, source='manual')
+        now = self.now()
+        today = now.strftime('%Y-%m-%d')
+        due = None
+        with self.lock:
+            if self.load_error:
+                return None
+            for login_id, record in self.data['accounts'].items():
+                settings = {**DEFAULT_SETTINGS, **record.get('settings', {})}
+                if not settings.get('enabled'):
+                    continue
+                hour, minute = map(int, settings.get('clock', '08:05').split(':'))
+                start = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+                if now < start:
+                    continue
+                state = {**deepcopy(STATE_DEFAULTS), **record.get('state', {})}
+                if state.get('schedule_date') == today:
+                    continue
+                due = login_id
+                break
+        if due is None:
+            return None
+        return self.run_account(due, source='schedule')
+
+    def _loop(self):
+        while not self.quit.is_set():
+            try:
+                self.tick()
+            except CouponAutoError as error:
+                logging.getLogger(__name__).warning('卡券自动兑换调度异常: %s', error)
+            except Exception:
+                logging.getLogger(__name__).exception('卡券自动兑换调度循环异常')
+            if self.quit.wait(1):
+                break
+
+    def start(self):
+        with self.lock:
+            if self.thread is not None and self.thread.is_alive():
+                return
+            self.quit.clear()
+            self.thread = Thread(target=self._loop, daemon=True, name='coupon-auto')
+            self.thread.start()
+
+    def shutdown(self):
+        self.quit.set()
+        thread = self.thread
+        if thread is not None:
+            thread.join(timeout=2)
+
     def run_account(self, login_id, source='manual'):
         with self.lock:
             if self.current is not None:
@@ -161,8 +276,12 @@ class CouponAutoScheduler:
             self.current = login_id
         try:
             settings = self.settings(login_id)
-            if source == 'schedule' and not settings['enabled']:
-                return {'state': 'disabled'}
+            if source == 'schedule':
+                if not settings['enabled']:
+                    return {'state': 'disabled'}
+                state = self._state(login_id, reset=False)
+                state['schedule_date'] = self.now().strftime('%Y-%m-%d')
+                self._save()
             if self.coupon_uses.busy_login(login_id):
                 return {'state': 'busy', 'message': '账号正在其他用券流程中'}
             state = self._state(login_id)

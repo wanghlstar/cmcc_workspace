@@ -264,4 +264,7 @@ def register_coupons(app, coordinator, *, database, credential_cache):
             return jsonify(coupon_uses.cancel_order(login_id, payload.get('order_id', '')))
         return jsonify(coupon_uses.inspect_locked_coupon(login_id, payload.get('coupon_id', '')))
 
+    from features.coupons.auto_routes import register_coupon_auto
+    register_coupon_auto(app, coordinator, coupon_uses, database=database)
+
     return coupon_uses

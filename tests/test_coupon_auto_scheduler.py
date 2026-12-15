@@ -309,6 +309,7 @@ class FakeUses:
         self.calls = []
         self.sms_polls = []
         self.sms_requests = []
+        self.sms_error = None
         self.abandoned = []
 
     def busy_login(self, login_id):
@@ -328,6 +329,8 @@ class FakeUses:
 
     def sms(self, operation_id):
         self.sms_requests.append(operation_id)
+        if self.sms_error is not None:
+            raise self.sms_error
         return {'message': '验证码已发送'}
 
     def sms_status(self, operation_id):
@@ -733,6 +736,41 @@ class CouponAutoRunTests(unittest.TestCase):
         state = scheduler._state('acc-1')
         self.assertEqual(state['status'], 'failed')
         self.assertEqual(state['unknown'], [])
+
+    def test_sms_send_rejection_records_stage_and_coupon(self):
+        uses = FakeUses()
+        uses.sms_error = CouponUseError('官方拒绝此操作（500021），本次未完成。', '500021')
+        scheduler = self._scheduler(uses)
+
+        result = scheduler.run_account('acc-1')
+
+        self.assertEqual(result, {'state': 'failed'})
+        self.assertEqual(uses.abandoned, ['op-1'])
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['status'], 'failed')
+        self.assertEqual(state['last_failure']['stage'], 'sms')
+        self.assertEqual(state['last_failure']['code'], '500021')
+        self.assertIn('500021', state['message'])
+        self.assertIn('sms', state['message'])
+        self.assertIn('100MB', state['message'])
+
+    def test_skip_reason_includes_stage_and_code(self):
+        class SkipUses(FakeUses):
+            def prepare(self, login_id, coupon_id):
+                self.calls.append(('prepare', coupon_id))
+                raise CouponUseError('需要设备校验', 'FINGERPRINT_REQUIRED')
+
+        uses = SkipUses()
+        scheduler = self._scheduler(uses)
+
+        result = scheduler.run_account('acc-1')
+
+        self.assertEqual(result, {'state': 'idle'})
+        self.assertEqual(uses.sms_requests, [])
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['history'][-1]['status'], 'skipped')
+        self.assertEqual(state['history'][-1]['reason'],
+                         '需人工处理（prepare:FINGERPRINT_REQUIRED）')
 
     def test_confirm_result_unknown_marks_unknown_and_stops(self):
         class UnknownUses(FakeUses):

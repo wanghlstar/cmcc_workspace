@@ -630,7 +630,7 @@ class CouponUseManager(CouponOrdersMixin, CouponRedemptionMixin):
                             '531015': '下单操作频繁，请稍后再试（531015）。',
                             '531022': '官方检测到充值环境异常（531022），本次未生成支付订单。请在账号管理重新登录，再核对用券方案。'}
                 message = messages.get(code, '官方拒绝此操作（'+code[:30]+'），本次未完成。')
-                if code in ('400010', '500002', '500004','531022','537023') and isinstance(value.get('retMsg'), str):
+                if code in ('400010', '500002', '500004','500021','531022','537023') and isinstance(value.get('retMsg'), str):
                     detail = value['retMsg']
                     for secret in (user['number'], operation.serial, *[body.get(key) for key in
                             ('pCardNo', 'pcardNo', 'pcardPassword', 'smsCode', 'sms_code', 'serialNo', 'serial_no', 'md5', 'wtAcId')]):

@@ -31,7 +31,7 @@ STOP_ERROR_CODES = frozenset((
 STATE_DEFAULTS = {
     'date': '', 'flow_used_mb': 0, 'small_count': 0, 'large_count': 0,
     'last_run_at': None, 'last_source': '', 'status': 'idle', 'message': '',
-    'history': [], 'unknown': [], 'in_flight': '', 'schedule_date': '',
+    'last_failure': None, 'history': [], 'unknown': [], 'in_flight': '', 'schedule_date': '',
     'schedule_retry_at': '', 'low_flow_date': '', 'low_flow_done': [],
     'low_flow_pending_at': '', 'low_flow_pending_clock': '',
 }
@@ -495,6 +495,7 @@ class CouponAutoScheduler:
             state['last_source'] = source
             state['status'] = 'running'
             state['message'] = ''
+            state['last_failure'] = None
             self._save()
             if self.quit.is_set():
                 return {'state': 'stopped'}
@@ -614,6 +615,9 @@ class CouponAutoScheduler:
                     break
                 attempted.add(item['id'])
                 outcome = self._process_coupon(login_id, item)
+                detail = ''
+                if isinstance(outcome, tuple):
+                    outcome, detail = outcome
                 if outcome == 'success':
                     amount = flow_amount_mb(item)
                     state['flow_used_mb'] += amount
@@ -628,7 +632,8 @@ class CouponAutoScheduler:
                         if remaining > settings['low_flow_threshold_mb']:
                             break
                 elif outcome == 'skip':
-                    self._record_skip(login_id, item, '需人工处理')
+                    reason = f'需人工处理（{detail}）' if detail else '需人工处理'
+                    self._record_skip(login_id, item, reason)
                 else:
                     stopped = True
             if (not stopped and source != 'low_flow'
@@ -639,10 +644,14 @@ class CouponAutoScheduler:
                     if item['id'] in state['unknown'] or item['id'] in reconciled_success:
                         continue
                     outcome = self._process_coupon(login_id, item)
+                    detail = ''
+                    if isinstance(outcome, tuple):
+                        outcome, detail = outcome
                     if outcome == 'success':
                         self._record_success(login_id, item, None)
                     elif outcome == 'skip':
-                        self._record_skip(login_id, item, '需人工处理')
+                        reason = f'需人工处理（{detail}）' if detail else '需人工处理'
+                        self._record_skip(login_id, item, reason)
                     else:
                         stopped = True
                         break
@@ -664,7 +673,7 @@ class CouponAutoScheduler:
                 state['schedule_date'] = ''
                 state['schedule_retry_at'] = (
                     self.now() + timedelta(seconds=SCHEDULE_RETRY_SECONDS)).isoformat()
-            self._stop(login_id, None, message)
+            self._stop(login_id, None, message, stage='query')
 
     def _read_remaining(self, login_id):
         if not callable(self.usage_query):
@@ -693,6 +702,7 @@ class CouponAutoScheduler:
             return 'stop'
         operation_id = None
         confirmed = False
+        stage = 'prepare'
         try:
             if self.quit.is_set():
                 return 'stop'
@@ -700,31 +710,34 @@ class CouponAutoScheduler:
                 prepared = self.coupon_uses.prepare(login_id, item['id'])
             except CouponUseError as error:
                 if error.code in SKIP_ERROR_CODES:
-                    return 'skip'
+                    return 'skip', f'prepare:{error.code}'
                 if error.code == 'RESULT_UNKNOWN':
                     state.setdefault('unknown', []).append(item['id'])
                 message = (f'{error} ({error.code})'
                            if error.code in STOP_ERROR_CODES else str(error))
-                self._stop(login_id, item, message)
+                self._stop(login_id, item, message, stage='prepare', code=error.code)
                 return 'stop'
             operation_id = prepared.get('operation_id')
             if not operation_id:
                 if prepared.get('state') == 'accepted':
-                    return 'skip'
+                    return 'skip', 'prepare:accepted'
                 if prepared.get('state') in ('unknown', 'unconfirmed'):
                     state.setdefault('unknown', []).append(item['id'])
-                    self._stop(login_id, item, prepared.get('message', '结果待核实'))
+                    self._stop(login_id, item, prepared.get('message', '结果待核实'),
+                               stage='prepare', code=prepared.get('state') or 'unknown')
                     return 'stop'
-                self._stop(login_id, item, prepared.get('message', ''))
+                self._stop(login_id, item, prepared.get('message', ''),
+                           stage='prepare', code=prepared.get('state') or 'rejected')
                 return 'stop'
             if prepared.get('state') in ('risk_required', 'verification_required'):
                 self.coupon_uses.abandon(operation_id)
-                return 'skip'
+                return 'skip', f'prepare:{prepared.get("state")}'
             try:
                 result = prepared
                 requires_sms = prepared.get('requires_sms')
                 code = ''
                 if requires_sms:
+                    stage = 'sms'
                     self.coupon_uses.sms(operation_id)
                     code = self._wait_for_sms(
                         operation_id, self.settings(login_id)['sms_timeout_seconds'])
@@ -732,11 +745,13 @@ class CouponAutoScheduler:
                         self.coupon_uses.abandon(operation_id)
                         if self.quit.is_set():
                             return 'stop'
-                        self._stop(login_id, item, '等待短信超时')
+                        self._stop(login_id, item, '等待短信超时',
+                                   stage='sms-wait', code='SMS_TIMEOUT')
                         return 'stop'
                 if self.quit.is_set():
                     self.coupon_uses.abandon(operation_id)
                     return 'stop'
+                stage = 'confirm'
                 confirm = (getattr(self.coupon_uses, 'auto_confirm', None)
                            or self.coupon_uses.confirm)
                 confirmed = True
@@ -748,26 +763,28 @@ class CouponAutoScheduler:
             except CouponUseError as error:
                 self.coupon_uses.abandon(operation_id)
                 if error.code in SKIP_ERROR_CODES:
-                    return 'skip'
+                    return 'skip', f'{stage}:{error.code}'
                 if error.code == 'RESULT_UNKNOWN':
                     state.setdefault('unknown', []).append(item['id'])
                 message = (f'{error} ({error.code})'
                            if error.code in STOP_ERROR_CODES else str(error))
-                self._stop(login_id, item, message)
+                self._stop(login_id, item, message, stage=stage, code=error.code)
                 return 'stop'
             state_value = result.get('state')
             if state_value == 'accepted':
                 return 'success'
             if state_value in ('risk_required', 'verification_required'):
                 self.coupon_uses.abandon(operation_id)
-                return 'skip'
+                return 'skip', f'confirm:{state_value}'
             if state_value in ('unknown', 'unconfirmed'):
                 self.coupon_uses.abandon(operation_id)
                 state.setdefault('unknown', []).append(item['id'])
-                self._stop(login_id, item, result.get('message', ''))
+                self._stop(login_id, item, result.get('message', ''),
+                           stage='confirm', code=state_value)
                 return 'stop'
             self.coupon_uses.abandon(operation_id)
-            self._stop(login_id, item, result.get('message', ''))
+            self._stop(login_id, item, result.get('message', ''),
+                       stage='confirm', code=state_value or 'rejected')
             return 'stop'
         finally:
             state['in_flight'] = ''
@@ -822,8 +839,17 @@ class CouponAutoScheduler:
         })
         self._save()
 
-    def _stop(self, login_id, item, message):
+    def _stop(self, login_id, item, message, *, stage='', code=''):
         state = self._state(login_id, reset=False)
+        item = item if isinstance(item, dict) else {}
+        name = item.get('name', '')
+        state['last_failure'] = {
+            'coupon_id': item.get('id', ''), 'name': name,
+            'stage': stage, 'code': str(code or ''),
+            'at': self.now().isoformat(),
+        }
+        if name:
+            message = f'{message}（{" · ".join(value for value in (stage, name) if value)}）'
         state['status'] = 'failed'
         state['message'] = message
         self._save()

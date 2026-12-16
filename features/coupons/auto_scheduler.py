@@ -862,6 +862,14 @@ class CouponAutoScheduler:
             if self.quit.is_set():
                 return None
 
+    def _notification_account(self, login_id):
+        getter = getattr(self.coupon_uses, 'masked_phone', None)
+        try:
+            account = getter(login_id) if callable(getter) else ''
+        except Exception:
+            account = ''
+        return account if isinstance(account, str) and account else '未知账号'
+
     def _record_success(self, login_id, item, amount):
         settings = self.settings(login_id)
         state = self._state(login_id, reset=False)
@@ -877,7 +885,7 @@ class CouponAutoScheduler:
             try:
                 amount_text = f'{amount}MB' if amount is not None else str(item.get('amount', ''))
                 text = self.notifier.success_text(
-                    tail=login_id[-4:], name=item.get('name', ''),
+                    account=self._notification_account(login_id), name=item.get('name', ''),
                     amount_text=amount_text, used_mb=state['flow_used_mb'],
                     cap_mb=settings['flow_cap_mb'],
                     at=self.now().strftime('%Y-%m-%d %H:%M:%S'),

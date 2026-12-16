@@ -51,9 +51,9 @@ class WeComNotifier:
             return {'ok': False, 'error': '企业微信推送失败'}
         return {'ok': True, 'error': ''}
 
-    def success_text(self, *, tail, name, amount_text, used_mb, cap_mb, at):
+    def success_text(self, *, account, name, amount_text, used_mb, cap_mb, at):
         return (f'**卡券自动兑换成功**\n'
-                f'> 账号：尾号 {tail}\n'
+                f'> 账号：{account}\n'
                 f'> 卡券：{name}\n'
                 f'> 额度：{amount_text}\n'
                 f'> 今日流量：{used_mb}/{cap_mb}MB\n'

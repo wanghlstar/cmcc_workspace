@@ -425,6 +425,17 @@ class CouponUseManager(CouponOrdersMixin, CouponRedemptionMixin):
         self.reminders.forget(login_id)
         self.recharge_devices.forget(login_id)
 
+    def masked_phone(self, login_id):
+        """Return only the display-safe account number for notifications."""
+        try:
+            snapshot = self.credentials(login_id) or {}
+        except Exception:
+            return ''
+        phone = snapshot.get('phone') if isinstance(snapshot, dict) else ''
+        if not isinstance(phone, str) or not re.fullmatch(r'1[3-9][0-9]{9}', phone):
+            return ''
+        return phone[:3] + '****' + phone[-4:]
+
     @contextmanager
     def _release_on_relogin(self, operation):
         try:

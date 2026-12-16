@@ -315,6 +315,9 @@ class FakeUses:
     def busy_login(self, login_id):
         return False
 
+    def masked_phone(self, login_id):
+        return '138****0001'
+
     def query(self, login_id, *, state='available', page=1, sort='default'):
         return {'items': [
             {'id': 'a' * 24, 'name': '100MB流量日包券', 'category': 'flow',
@@ -352,9 +355,9 @@ class FakeNotifier:
         self.texts = []
         self.sent = []
 
-    def success_text(self, *, tail, name, amount_text, used_mb, cap_mb, at):
-        self.texts.append((tail, name, amount_text, used_mb, cap_mb, at))
-        return f'OK {tail} {name}'
+    def success_text(self, *, account, name, amount_text, used_mb, cap_mb, at):
+        self.texts.append((account, name, amount_text, used_mb, cap_mb, at))
+        return f'OK {account} {name}'
 
     def send(self, url, text):
         self.sent.append((url, text))
@@ -389,7 +392,7 @@ class CouponAutoRunTests(unittest.TestCase):
         self.assertEqual(state['history'][0]['status'], 'success')
         self.assertEqual(state['history'][0]['name'], '100MB流量日包券')
         self.assertEqual(len(notifier.texts), 1)
-        self.assertEqual(notifier.texts[0][0], 'acc-1'[-4:])
+        self.assertEqual(notifier.texts[0][0], '138****0001')
         self.assertEqual(notifier.texts[0][3], 100)
         self.assertEqual(notifier.texts[0][4], 500)
         self.assertEqual(notifier.texts[0][5], '2026-12-14 08:05:00')

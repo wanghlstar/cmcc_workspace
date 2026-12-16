@@ -187,17 +187,18 @@ class WeComNotifierTests(unittest.TestCase):
         notifier = WeComNotifier(session_factory=lambda: FakeSession())
         url = 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=secret-key'
         text = notifier.success_text(
-            tail='1234', name='100MB流量日包券', amount_text='100MB',
+            account='138****0001', name='100MB流量日包券', amount_text='100MB',
             used_mb=100, cap_mb=1024, at='2026-12-14 08:05:00',
         )
         self.assertEqual(text, (
             '**卡券自动兑换成功**\n'
-            '> 账号：尾号 1234\n'
+            '> 账号：138****0001\n'
             '> 卡券：100MB流量日包券\n'
             '> 额度：100MB\n'
             '> 今日流量：100/1024MB\n'
             '> 时间：2026-12-14 08:05:00'
         ))
+        self.assertNotIn('尾号', text)
         self.assertNotIn('13800001234', text)
         self.assertNotIn('1380000', text)
         self.assertNotIn('654321', text)

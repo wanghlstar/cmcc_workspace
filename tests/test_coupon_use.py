@@ -229,6 +229,10 @@ class CouponUseTests(unittest.TestCase):
         self.manager.sms(preview['operation_id'])
         return self.confirm(preview['operation_id'], sms_code='123456')
 
+    def test_masked_phone_for_notifications_never_returns_the_full_number(self):
+        self.assertEqual(self.manager.masked_phone(LOGIN), '138****0000')
+        self.assertEqual(self.manager.masked_phone('missing-account'), '')
+
     def test_prepare_is_read_only_and_never_exposes_redemption_credentials(self):
         preview = self.prepare()
         self.assertEqual((preview['kind'], preview['requires_sms'], preview['account_masked']),

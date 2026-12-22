@@ -84,6 +84,10 @@ export function sendReloginSms(payload: {
   return apiRequest<SmsSendResponse>('/api/logins/relogin/sms', { body: payload });
 }
 
+export function parseDeviceHar(har: string): Promise<{ device: string; phone?: string }> {
+  return apiRequest<{ device: string; phone?: string }>('/api/logins/parse-har', { body: { har } });
+}
+
 export function submitDeviceLogin(payload: {
   phone: string;
   name: string;

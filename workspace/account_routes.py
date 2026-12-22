@@ -264,6 +264,22 @@ def register_account_routes(app, coordinator: WorkspaceSessionCoordinator) -> No
         finally:
             held_lock.release()
 
+    @app.post('/api/logins/parse-har')
+    def parse_device_har():
+        value = request.get_json(silent=True) or {}
+        text = value.get('har')
+        if not isinstance(text, str) or len(text) > 8 * 1024 * 1024:
+            return jsonify(error='请上传 8MB 以内的 HAR 文件。'), 400
+        try:
+            raw = json.loads(text)
+        except ValueError:
+            return jsonify(error='文件不是有效的 HAR。'), 400
+        try:
+            device = parse_har_device(raw)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        return jsonify(device=json.dumps(device, ensure_ascii=False), phone=device.get('phone', ''))
+
     @app.post('/api/logins/auto')
     def auto_login():
         """无短信登录：用导入的手机设备档案现签会话，不发验证码，也不挤掉手机 APP。"""

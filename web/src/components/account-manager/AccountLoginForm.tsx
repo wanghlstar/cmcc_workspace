@@ -16,6 +16,7 @@ import type { ChangeEvent, RefObject } from 'react';
 import type { AccountPublic } from '../../api/types';
 import { LoginCaptchaFrame } from '../LoginCaptchaFrame';
 import { AccountStatusTag } from '../StatusBadge';
+import { parseDeviceHar } from '../../api/accounts';
 import { extractDeviceProfile } from './har';
 import { getPhoneTail } from './types';
 import type { FeedbackNotice, SmsAttempt } from './types';
@@ -105,8 +106,17 @@ export function AccountLoginForm({
     setDeviceFileError('');
     try {
       const text = await file.text();
-      const parsed = extractDeviceProfile(text);
-      onDeviceProfileChange(parsed.device);
+      try {
+        const parsed = extractDeviceProfile(text);
+        onDeviceProfileChange(parsed.device);
+      } catch (error) {
+        try {
+          const parsed = await parseDeviceHar(text);
+          onDeviceProfileChange(parsed.device);
+        } catch {
+          throw error;
+        }
+      }
       setDeviceFileName(file.name);
     } catch (error) {
       setDeviceFileName('');

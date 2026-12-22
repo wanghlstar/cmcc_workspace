@@ -1,4 +1,4 @@
-"""灵犀福利官每日检查：本周打卡满 3 次自动领取 0.5 元话费兑换券。"""
+"""灵犀福利官每日任务：自动完成当日打卡并领取 0.5 元话费兑换券。"""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -17,10 +17,11 @@ DEFAULT_SETTINGS = {'enabled': True, 'start_time': '10:30'}
 
 class WelfareOfficerScheduler:
     def __init__(self, credentials, accounts, *, storage=None, client_factory=WelfareOfficerClient,
-                 automation=None, now=None, wait=None):
+                 automation=None, now=None, wait=None, lingxi_token_for=None):
         from workspace.account_automation import AccountAutomation
         self.credentials, self.accounts, self.storage = credentials, accounts, storage
         self.client_factory = client_factory
+        self.lingxi_token_for = lingxi_token_for
         self.automation = automation or AccountAutomation()
         self.now = now or (lambda: datetime.now(SHANGHAI))
         self.wait = wait or Event().wait
@@ -81,7 +82,13 @@ class WelfareOfficerScheduler:
         with self.lock:
             self.running.add(login_id)
         try:
-            result = self.client_factory(lambda: self.credentials(login_id)).run(ENTRY)
+            provider = lambda: self.credentials(login_id)
+            if self.lingxi_token_for is not None:
+                client = self.client_factory(
+                    provider, lingxi_token=lambda: self.lingxi_token_for(login_id), now=self.now)
+            else:
+                client = self.client_factory(provider)
+            result = client.run(ENTRY)
         except WelfareOfficerError as error:
             result = {'state': 'login_required' if error.code == 'APP_LOGIN_REQUIRED' else 'failed',
                       'message': str(error), 'uncertain': error.uncertain, 'code': error.code}

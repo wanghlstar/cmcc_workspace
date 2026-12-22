@@ -46,6 +46,7 @@ export default defineConfig({
         'cloud-tasks': resolve(rootDir, 'src/entries/cloud-tasks.tsx'),
         'daily-gold': resolve(rootDir, 'src/entries/daily-gold.tsx'),
         'welfare-officer': resolve(rootDir, 'src/entries/welfare-officer.tsx'),
+        'daily-gift': resolve(rootDir, 'src/entries/daily-gift.tsx'),
       },
       output: {
         manualChunks(id) {

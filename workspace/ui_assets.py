@@ -40,6 +40,7 @@ ROUTES: dict[str, str] = {
     'cloud-tasks': 'src/entries/cloud-tasks.tsx',
     'daily-gold': 'src/entries/daily-gold.tsx',
     'welfare-officer': 'src/entries/welfare-officer.tsx',
+    'daily-gift': 'src/entries/daily-gift.tsx',
     'access': 'src/entries/access.tsx',
     'feature-disabled': 'src/entries/feature-disabled.tsx',
 }
@@ -69,6 +70,7 @@ DEFAULT_ENABLED_ROUTES = frozenset((
     'cloud-tasks',
     'daily-gold',
     'welfare-officer',
+    'daily-gift',
     'access',
     'feature-disabled',
 ))
@@ -97,6 +99,7 @@ SPA_ROUTE_KEYS = (
     'cloud-tasks',
     'daily-gold',
     'welfare-officer',
+    'daily-gift',
 )
 
 

@@ -257,6 +257,16 @@ const SPA_ROUTES: readonly SpaRouteSpec[] = [
       import('../pages/welfare-officer/WelfareOfficerPage').then((m) => ({ default: m.WelfareOfficerPage })),
   },
   {
+    routeKey: 'daily-gift',
+    paths: ['/daily-gift'],
+    workspace: 'daily-gift',
+    feature: 'daily-gift',
+    title: '日日领好礼',
+    documentTitle: '日日领好礼 · 本地工具台',
+    loader: () =>
+      import('../pages/daily-gift/DailyGiftPage').then((m) => ({ default: m.DailyGiftPage })),
+  },
+  {
     routeKey: 'recharge',
     paths: ['/recharge/', '/recharge'],
     workspace: 'recharge',

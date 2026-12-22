@@ -1,6 +1,8 @@
-"""灵犀福利官活动插件：查询本周打卡并领取 3/5/7 档话费券。"""
+"""灵犀福利官活动插件：自动打卡并领取 0.5 元话费券。"""
 from flask import Blueprint, jsonify, request
 
+from features.lingxi.client import LingxiError, exchange_cookie, verify_token
+from workspace.accounts.login import AppCredentialError
 from workspace.ui_assets import render_ui_page
 
 from .client import WelfareOfficerError
@@ -12,10 +14,26 @@ class Controller:
     cleanup_storage_prefixes = ()
     cleanup_credential_scopes = ()
 
-    def __init__(self, credentials, accounts, storage, automation=None):
+    def __init__(self, credentials, accounts, storage, automation=None, lingxi_token_provider=None):
         self.deleted = False
+
+        def lingxi_token_for(login_id):
+            try:
+                if lingxi_token_provider is not None:
+                    return lingxi_token_provider.ensure(login_id)
+                snapshot = credentials(login_id)
+                if not isinstance(snapshot, dict) or not isinstance(snapshot.get('cookie'), str):
+                    raise WelfareOfficerError('共享 APP 登录不可用，请在账号管理重新登录。',
+                                              'APP_LOGIN_REQUIRED', 401)
+                token = exchange_cookie(snapshot['cookie'])
+                verify_token(token)
+                return token
+            except (LingxiError, AppCredentialError) as error:
+                raise WelfareOfficerError(str(error), 'LINGXI_AUTH_REQUIRED', 401) from error
+
         self.scheduler = WelfareOfficerScheduler(credentials, accounts, storage=storage,
-                                                 automation=automation)
+                                                 automation=automation,
+                                                 lingxi_token_for=lingxi_token_for)
 
     def metadata(self):
         return {'active': not self.deleted, 'ended': False,
@@ -33,7 +51,8 @@ class Controller:
 
 def register(app, credentials, accounts, storage):
     controller = Controller(credentials, accounts, storage,
-                            automation=app.extensions.get('account_automation'))
+                            automation=app.extensions.get('account_automation'),
+                            lingxi_token_provider=app.extensions.get('lingxi_token_provider'))
     blueprint = Blueprint('welfare_officer', __name__, template_folder='templates',
                           static_folder='static', static_url_path='/activities/welfare-officer/static')
 

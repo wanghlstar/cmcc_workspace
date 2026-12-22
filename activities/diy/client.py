@@ -27,7 +27,8 @@ READ_PREFIXES = ('/qwhdhub/diyTask/list/', '/qwhdhub/diyLottery/period/remain/',
                  '/qwhdhub/api/diyLxWelfareOfficer/diyQueryAllPrize',
                  '/qwhdhub/api/diyLxWelfareOfficer/diyQueryPrizeList')
 WRITE_PREFIXES = ('/qwhdhub/diyTask/finish/', '/qwhdhub/diyLottery/lotterySafely/',
-                  '/qwhdhub/api/diyLxWelfareOfficer/diyLotterySafely')
+                  '/qwhdhub/api/diyLxWelfareOfficer/diyLotterySafely',
+                  '/qwhdhub/api/diyLxWelfareOfficer/diyFinishClockIn')
 
 
 class DiyError(Exception):

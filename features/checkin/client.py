@@ -13,9 +13,11 @@ import re
 import time
 from urllib.parse import urljoin, urlsplit
 
-from workspace.http_transport import requests
+from workspace.http_transport import RequestException, requests
 
 from recharge.cmcc import APP_UA, SHANGHAI, parse_server_time
+
+from .super_double import activate_super_double
 
 
 ENTRY = 'https://wx.10086.cn/qwhdhub/qwhdmark/1021122301'
@@ -140,7 +142,19 @@ class CheckinClient:
     def _follow(client, url, *, source):
         url = _official_url(url, source=source)
         for _ in range(10):
-            response = client.get(url, timeout=(10, 20), allow_redirects=False)
+            response = None
+            for attempt in (0, 1):
+                try:
+                    response = client.get(url, timeout=(10, 20), allow_redirects=False)
+                except RequestException:
+                    if attempt == 1:
+                        raise
+                    time.sleep(0.6)
+                    continue
+                if response.status_code in {502, 503, 504} and attempt == 0:
+                    time.sleep(0.8)
+                    continue
+                break
             if response.status_code in {301, 302, 303, 307, 308}:
                 url = _official_url(response.headers.get('location', ''), url,
                                     source=f'{source} HTTP {response.status_code}')
@@ -364,7 +378,14 @@ class CheckinClient:
                 message = '签到成功'+('，获得'+str(name) if name else '')
                 if response.get('status') in {'PRIZE_NO_CONFIG', 'PRIZE_NO_STOCK'}:
                     message = '签到成功，今日奖品未发放或已抢完'
-                return {**updated, 'state': 'signed', 'message': message, 'submitted': True}
+                result = {**updated, 'state': 'signed', 'message': message, 'submitted': True}
+                activation = activate_super_double(self.credentials_provider, prize)
+                if activation:
+                    result['activation'] = activation
+                    detail = str(activation.get('message') or '')
+                    if detail:
+                        result['message'] = message + '；' + detail
+                return result
             code = str(response.get('status') or response.get('code') or 'UNKNOWN')
             return {**updated, 'state': 'failed', 'message': _result_message(code, '官方尚未确认签到成功'), 'submitted': True}
 

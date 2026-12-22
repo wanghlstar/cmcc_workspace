@@ -1,4 +1,4 @@
-"""灵犀福利官每日检查：按本周打卡次数自动领取 3/5/7 档话费券。"""
+"""灵犀福利官每日检查：本周打卡满 3 次自动领取 0.5 元话费兑换券。"""
 from __future__ import annotations
 
 from copy import deepcopy

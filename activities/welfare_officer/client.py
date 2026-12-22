@@ -1,4 +1,4 @@
-"""灵犀福利官：每周打卡 3/5/7 次领取 0.5/2/3 元话费券。"""
+"""灵犀福利官：每周打卡满 3 次领取 0.5 元话费兑换券（仅首档）。"""
 from __future__ import annotations
 
 from activities.diy.client import DiyClient, DiyError, read_code
@@ -6,7 +6,7 @@ from activities.diy.client import DiyClient, DiyError, read_code
 ENTRY = ('https://wx.10086.cn/qwhdhub/diy-client/1126095600'
          '?A_C_CODE=2klZWiQDtZ&channelId=P00000119582&yx=1608082001')
 API = '/qwhdhub/api/diyLxWelfareOfficer'
-LEVELS = ((1, 3, '0.5元话费兑换券'), (2, 5, '2元话费加赠券'), (3, 7, '3元话费加赠券'))
+LEVELS = ((1, 3, '0.5元话费兑换券'),)
 
 
 class WelfareOfficerError(DiyError):
@@ -25,18 +25,29 @@ class WelfareOfficerClient(DiyClient):
                 method='POST', body={}), stage='福利官已领奖品')
             rows = clock if isinstance(clock, list) else []
             count = sum(1 for row in rows if isinstance(row, dict) and row.get('status'))
-            claimed = {int(row['level']) for row in (mine if isinstance(mine, list) else [])
-                       if isinstance(row, dict) and str(row.get('level', '')).isdigit()}
+            mine_rows = [row for row in (mine if isinstance(mine, list) else [])
+                         if isinstance(row, dict)]
+            claimed = {int(str(row.get('level'))) for row in mine_rows
+                       if str(row.get('level', '')).isdigit()}
+            claimed_status = {int(str(row.get('level'))): str(row.get('couponStatus') or '').upper()
+                              for row in mine_rows if str(row.get('level', '')).isdigit()}
             prizes = catalog if isinstance(catalog, list) else []
-            claimed_names = {str(row.get('name') or '') for row in (mine if isinstance(mine, list) else [])
-                             if isinstance(row, dict)}
             messages, claimed_now = [], []
             for level, threshold, default_name in LEVELS:
-                if count < threshold or level in claimed:
-                    continue
                 name = next((str(row.get('name') or '') for row in prizes
                              if isinstance(row, dict) and row.get('level') == level), default_name)
-                if name and name in claimed_names:
+                if level in claimed:
+                    status = claimed_status.get(level)
+                    if status == 'NO_STOCK':
+                        messages.append('%s：已抢光' % name)
+                    elif status == 'EXPIRED':
+                        messages.append('%s：已过期' % name)
+                    elif status == 'USED':
+                        messages.append('%s：已使用' % name)
+                    else:
+                        messages.append('%s：已领取' % name)
+                    continue
+                if count < threshold:
                     continue
                 try:
                     result = read_code(self._call(client, referer, API + '/diyLotterySafely',
@@ -47,17 +58,23 @@ class WelfareOfficerClient(DiyClient):
                         messages.append('%s：%s' % (name, error))
                         continue
                     raise
+                first = result[0] if isinstance(result, list) and result and isinstance(result[0], dict) else {}
+                if first.get('claimStatus') == 'NO_STOCK':
+                    messages.append('%s：已抢光' % name)
+                    continue
+                after = read_code(self._call(client, referer, API + '/diyQueryPrizeList',
+                    method='POST', body={}), stage='福利官领取复查')
+                verified = any(isinstance(row, dict) and str(row.get('level')) == str(level)
+                               and str(row.get('couponStatus') or '').upper() != 'NO_STOCK'
+                               for row in (after if isinstance(after, list) else []))
+                if not verified:
+                    messages.append('%s：领取接口已返回，但复查未查到，请稍后刷新确认' % name)
+                    continue
                 claimed_now.append(level)
-                prize = ''
-                if isinstance(result, dict):
-                    prize = str(result.get('prizeName') or result.get('name') or '')
-                elif isinstance(result, list) and result and isinstance(result[0], dict):
-                    prize = str(result[0].get('prizeName') or result[0].get('name') or '')
+                prize = str(first.get('prizeName') or first.get('name') or '')
                 messages.append('%s：领取成功%s' % (name, '（%s）' % prize if prize else ''))
             if not messages:
-                if count >= 7:
-                    messages.append('本周打卡 %d 次，奖励已领完' % count)
-                else:
-                    messages.append('本周打卡 %d 次，未到下一档奖励' % count)
+                messages.append('本周打卡 %d 次，满 %d 次可领 0.5 元话费兑换券'
+                                % (count, LEVELS[0][1]))
             return {'state': 'done', 'count': count, 'claimed_levels': sorted(claimed | set(claimed_now)),
                     'message': '；'.join(messages)}

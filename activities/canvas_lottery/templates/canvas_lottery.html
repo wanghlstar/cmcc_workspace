@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>画布抽奖 · 本地工具台</title><link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/static/portal.css"><link rel="stylesheet" href="/static/workspace.css">
+  <link rel="stylesheet" href="/static/mobile.css?v=mobile-1">
+  <link rel="stylesheet" href="/activities/canvas-lottery/static/canvas-lottery.css">
+  <script src="/static/workspace.js" defer></script><script src="/static/mobile.js?v=mobile-1" defer></script>
+  <script src="/activities/canvas-lottery/static/canvas-lottery.js" defer></script>
+  {% include 'theme_head.html' %}
+</head>
+<body class="workspace-app" data-workspace="canvas-lottery">
+<main class="portal-shell cl-shell">
+  <section class="cl-heading">
+    <div>
+      <p class="cl-kicker">中国移动活动</p>
+      <h1>画布抽奖</h1>
+      <p class="cl-note">纯协议查询与抽奖：先查询官方剩余次数与记录，确认后提交一次，结果不确定时不会重复提交。</p>
+    </div>
+    <div class="cl-actions"><button id="cl-refresh" class="secondary" type="button">刷新</button></div>
+  </section>
+  <p id="cl-warning" class="cl-warning" role="status" hidden></p>
+  <p id="cl-feedback" class="cl-feedback" role="status" hidden></p>
+  <section class="cl-panel" aria-label="画布抽奖活动">
+    <div class="cl-toolbar">
+      <label for="cl-activity">活动</label>
+      <select id="cl-activity"></select>
+      <span id="cl-period" class="cl-period">正在读取活动时间…</span>
+    </div>
+    <p id="cl-chance-note" class="cl-chance-note"></p>
+    <div class="cl-table-wrap">
+      <table class="cl-table" aria-label="账号抽奖状态">
+        <thead><tr>
+          <th scope="col">共享账号</th><th scope="col">账号状态</th><th scope="col">剩余次数</th>
+          <th scope="col">最近奖品</th><th scope="col">待核对</th><th scope="col">操作</th>
+        </tr></thead>
+        <tbody id="cl-accounts"><tr><td class="cl-empty" colspan="6">正在读取各账号状态…</td></tr></tbody>
+      </table>
+    </div>
+    <div id="cl-confirm" class="cl-confirm" hidden>
+      <p id="cl-confirm-text"></p>
+      <button id="cl-confirm-yes" class="primary" type="button">确认抽奖</button>
+      <button id="cl-confirm-no" class="secondary" type="button">取消</button>
+    </div>
+    <footer class="cl-footer"><span id="cl-sync">北京时间</span><span>抽奖会消耗官方次数；结果不确定时先查询核对</span></footer>
+  </section>
+</main>
+</body>
+</html>

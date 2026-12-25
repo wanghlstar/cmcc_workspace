@@ -4,7 +4,7 @@ from __future__ import annotations
 from flask import jsonify, request
 
 from features.checkin.baidu_map import CheckinBaiduMap
-from features.checkin.beans import CheckinBeans
+from features.checkin.beans import CheckinBeans, query_error_is_task_scoped
 from features.checkin.cainiao import CheckinCainiao
 from features.checkin.client import CheckinClient, CheckinError
 from features.checkin.cloud import CheckinCloud
@@ -62,10 +62,15 @@ def register_checkin(app, coordinator, *, database, credential_cache, regular_ex
             queries = app.extensions['bill_queries']
             result = queries.query(login_id, queries.months()[0])
             if kind == 'balance' and result['balance'] is None:
-                raise CheckinError('未查到真实余额，未提交任务完成记录。', 'BALANCE_QUERY_FAILED')
+                raise CheckinError('未查到真实余额，未提交任务完成记录。', 'BALANCE_QUERY_FAILED',
+                                   task_scoped=True)
             return result
         except (BillError, UsageError, ServicesError) as error:
-            raise CheckinError(str(error), error.code, error.status) from error
+            # 官方对这一项查询给了明确的业务级拒绝（retCode 原样透传、响应格式异常等）
+            # 只影响当前子任务：标成 task_scoped，让豆任务记进 deferred 后继续跑其余项，
+            # 而不是整号提前收工。限流、网络类不标，保留整号退避与重试。
+            raise CheckinError(str(error), error.code, error.status,
+                               task_scoped=query_error_is_task_scoped(error.code)) from error
 
     checkin_beans = CheckinBeans(
         checkin_scheduler,
@@ -157,6 +162,15 @@ def register_checkin(app, coordinator, *, database, credential_cache, regular_ex
         except CheckinError as error:
             return jsonify(error=str(error), code=error.code, uncertain=error.uncertain), error.status
 
+    @app.route('/api/checkin/beans/settings', methods=['GET', 'POST'])
+    def checkin_bean_settings():
+        if request.method == 'GET':
+            return jsonify(checkin_beans.settings())
+        try:
+            return jsonify(checkin_beans.update_settings(request.get_json(silent=True)))
+        except CheckinError as error:
+            return jsonify(error=str(error), code=error.code), error.status
+
     @app.post('/api/checkin/teams/awards')
     def checkin_team_awards():
         return jsonify(queued=checkin_teams.queue_awards(immediate=True))
@@ -200,5 +214,10 @@ def register_checkin(app, coordinator, *, database, credential_cache, regular_ex
         if data.get('kind') != 'signin':
             return jsonify(error='此入口仅执行每日签到。'), 400
         return jsonify(message=checkin_scheduler.run(data.get('login_ids')))
+
+    @app.post('/api/checkin/awards')
+    def claim_checkin_awards():
+        data = request.get_json(silent=True) or {}
+        return jsonify(message=checkin_scheduler.claim_awards(data.get('login_ids')))
 
     return checkin_scheduler, checkin_beans

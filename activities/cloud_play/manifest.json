@@ -1,0 +1,10 @@
+{
+  "format_version": 1,
+  "id": "cloud-play",
+  "version": "1.0.0",
+  "title": "移动云盘·趣玩AI与会员宠爱礼",
+  "module": "activities.cloud_play.plugin",
+  "home": "/cloud-play",
+  "temporary": true,
+  "navigation": "main"
+}

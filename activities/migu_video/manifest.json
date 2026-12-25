@@ -1,0 +1,1 @@
+{"format_version": 1, "id": "migu-video", "version": "1.0.0", "title": "咪咕视频冰雪绽FUN", "module": "activities.migu_video.plugin", "home": "/migu-video", "temporary": true, "navigation": "main"}

@@ -60,6 +60,7 @@ CLOUD_DEPENDENCY_EXCLUSIONS = {
 
 _READ_ONLY_PATHS = frozenset((TIMESTAMP_PATH, LOGIN_PATH, STATE_PATH, TASKS_PATH, SPEC_TOKEN_PATH, SURVEY_CODE_PATH))
 _AUTH_ERROR_CODES = frozenset({-1, 401, 403, 1001, 2001, 40001, 40003})
+_ACCOUNT_MISSING_CODES = frozenset({9430})
 _DEVICE_REJECT_HINTS = ('设备', 'device', '风控', '风险', '安全校验')
 
 
@@ -334,6 +335,13 @@ class CloudActivityClient:
         code = result.get('code')
         if type(code) is not int or code != 0:
             msg = str(result.get('msg') or result.get('message') or '')
+            if code in _ACCOUNT_MISSING_CODES:
+                # 换票成功但云盘侧无此账号：恢复凭据、重登、接码都不会改变结果，
+                # 直接给出结论，不再尝试 recover，也不标记为登录失效。
+                raise CheckinError(
+                    '该号码未开通移动云盘账号（code=9430）。可用短信验证码在中国移动线上渠道免费开通'
+                    '（资费 0 元/月），开通后重新查询即可。',
+                    'CLOUD_ACCOUNT_MISSING', 409)
             auth_hint = code in _AUTH_ERROR_CODES or any(w in msg for w in ('登录', '失效', '过期', 'token', 'JWT'))
             if read_only and allow_recover and auth_hint and self.cache is not None and hasattr(session, '_credential_binding'):
                 if self.cache.recover(session):

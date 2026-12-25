@@ -53,9 +53,11 @@ def _result_message(code, fallback):
 
 
 class CheckinError(Exception):
-    def __init__(self, message, code='CHECKIN_ERROR', status=502, *, uncertain=False):
+    def __init__(self, message, code='CHECKIN_ERROR', status=502, *, uncertain=False,
+                 task_scoped=False):
         super().__init__(message)
         self.code, self.status, self.uncertain = code, status, uncertain
+        self.task_scoped = task_scoped
 
 
 def _official_url(value, base=ENTRY, *, source='活动认证'):
@@ -433,6 +435,25 @@ class CheckinClient:
                 if str(prize.get('prizeCategory') or '') == 'BUSINESS_COUPON':
                     break
         return claims
+
+    def award_status(self):
+        with self._session() as (client, snapshot):
+            result, _ = self._inspect(client)
+            return [{'id': item['id'], 'num': str(item['days']), 'days': item['days']}
+                    for item in result.get('accumulate_claimable', [])]
+
+    def claim_awards(self, *, before_submit=None, include_lottery=True, limit=None):
+        with self._session() as (client, snapshot):
+            result, _ = self._inspect(client)
+            items = result.get('accumulate_claimable', [])
+            if limit is not None:
+                items = items[:max(0, int(limit))]
+            claims = self._claim_accumulate(client, items, snapshot, before_submit)
+        return [{'id': item['task_id'], 'num': str(item['days']), 'days': item['days'],
+                 'name': item.get('name', ''),
+                 'state': 'claimed' if item.get('state') == 'claimed' else
+                          ('unconfirmed' if item.get('uncertain') else 'failed'),
+                 'message': item.get('message', '')} for item in claims]
 
     def signin(self, *, before_submit=None, flash_paused_until=None):
         with self._session() as (client, snapshot):

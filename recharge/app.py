@@ -184,7 +184,9 @@ def create_app(client=None, *, manager=None, scheduler=None, app_login_provider=
 
     @app.get('/api/logins')
     def shared_logins():
-        return jsonify(accounts=app_accounts_provider() if app_accounts_provider else [])
+        if app_accounts_provider is None:
+            return jsonify(accounts=[])
+        return jsonify(accounts=app_accounts_provider())
 
     @app.get('/api/checkin')
     def checkin_status():

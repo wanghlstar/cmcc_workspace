@@ -5,7 +5,9 @@ Source: analysis/native-h5/index.Dawt31QT.js, Xs (payload), Vt (auth check).
 from __future__ import annotations
 
 import json
+import re
 import secrets
+import time
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from threading import Lock
@@ -25,7 +27,71 @@ class LingxiError(Exception):
         self.authentication = authentication
 
 
+# 官方协议状态接口（getUserAgreementStatus）对一部分号码恒返回 rtnCode=9999，
+# 但这些号码换出来的 authCode 实测仍能正常对话（2026-12-14 线上 10 个号里有 3 个
+# 如此，对话返回与正常号码完全一致）。所以它拒绝时不能直接判登录态失效，要用一次
+# 最小对话请求复核；复核通过的结果缓存半小时，避免后台每 600 秒的例行校验反复发对话。
+_PROBE_TTL = 1800
+_probe_verified: dict[str, float] = {}
+
+
+def _remember_probe(token: str) -> None:
+    now = time.time()
+    for key, expiry in list(_probe_verified.items()):
+        if expiry <= now:
+            _probe_verified.pop(key, None)
+    if len(_probe_verified) > 256:
+        _probe_verified.clear()
+    _probe_verified[token] = now + _PROBE_TTL
+
+
+def _chat_accepts(token: str) -> bool:
+    """用一次最小对话请求确认 authCode 是否真的还能用。
+
+    只读到第一条事件就关闭连接；拿到正常事件算可用，401/403 或事件里的鉴权码算失效，
+    一条事件都拿不到按不可用处理（宁可保守，不把没验证过的凭据当成有效）。
+    """
+    with requests.Session(impersonate="chrome") as client:
+        response = client.post(
+            CHAT_URL,
+            json=chat_payload("你好", secrets.token_hex(16)),
+            headers={
+                "sdkAppkey": "zgydAppSDK",
+                "Content-Type": "application/json",
+                "authtoken": token,
+                "Referer": "https://wx.10086.cn/",
+                "Origin": "https://wx.10086.cn/",
+                "Accept": "text/event-stream",
+                "Cache-Control": "no-cache",
+            },
+            timeout=(10, 30),
+            http_version=CurlHttpVersion.V1_1,
+            allow_redirects=False,
+            stream=True,
+        )
+        try:
+            if response.status_code in (401, 403):
+                return False
+            if response.status_code != 200:
+                raise LingxiError(f"灵犀对话服务返回 HTTP {response.status_code}。")
+            for _event, data in parse_sse(chat_lines(response)):
+                try:
+                    item = json.loads(data)
+                except ValueError:
+                    return False
+                if not isinstance(item, dict):
+                    return False
+                return str(item.get("code")) not in ("401", "403")
+            return False
+        except RequestException as exc:
+            raise LingxiError("连接灵犀对话服务失败，请稍后重试。") from exc
+        finally:
+            response.close()
+
+
 def verify_token(token: str) -> None:
+    if _probe_verified.get(token, 0) > time.time():
+        return
     with requests.Session(impersonate="chrome") as client:
         response = client.post(
             VERIFY_URL, json={"authCode": token, "sdkAppKey": "zgydAppSDK"},
@@ -38,8 +104,16 @@ def verify_token(token: str) -> None:
             value = response.json()
         except ValueError as exc:
             raise LingxiError("登录验证服务返回格式不正确。") from exc
-        if not isinstance(value, dict) or str(value.get("rtnCode")) != "0":
-            raise LingxiError("灵犀登录态未通过验证，请重新使用手机号和验证码登录。", authentication=True)
+    if isinstance(value, dict) and str(value.get("rtnCode")) == "0":
+        return
+    # 协议状态接口拒绝：先复核，别把「这个接口对该号码不适用」误判成登录态失效。
+    if _chat_accepts(token):
+        _remember_probe(token)
+        return
+    code = str(value.get("rtnCode", "unknown"))[:32] if isinstance(value, dict) else "unknown"
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", code):
+        code = "unknown"
+    raise LingxiError(f"灵犀登录态未通过验证（{code}），请重新使用手机号和验证码登录。", authentication=True)
 
 
 def cookie_parameters(value: str) -> dict[str, str]:

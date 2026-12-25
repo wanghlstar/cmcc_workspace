@@ -1,0 +1,10 @@
+{
+  "format_version": 1,
+  "id": "cmread-yuekan",
+  "version": "1.0.0",
+  "title": "咪咕悦看随行",
+  "module": "activities.cmread_yuekan.plugin",
+  "home": "/cmread-yuekan",
+  "temporary": true,
+  "navigation": "main"
+}

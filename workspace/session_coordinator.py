@@ -37,8 +37,13 @@ class AccountsView:
     def load_error(self):
         return self._unified.load_error
 
-    def __call__(self):
-        return self._provider()
+    def __call__(self, *, include_phone=False):
+        if not include_phone:
+            return self._provider()
+        try:
+            return self._provider(include_phone=True)
+        except TypeError:
+            return self._provider()
 
 
 class WorkspaceSessionCoordinator:

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>全民掼蛋挑战赛 · 本地工具台</title><link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/static/portal.css"><link rel="stylesheet" href="/static/workspace.css"><link rel="stylesheet" href="/activities/guandan/static/guandan.css">
+  <script src="/static/account-window.js" defer></script><script src="/static/workspace.js" defer></script><script src="/activities/guandan/static/guandan.js" defer></script>
+  <link rel="stylesheet" href="/static/mobile.css?v=mobile-1">
+  <script src="/static/mobile.js?v=mobile-1" defer></script>
+  {% include 'theme_head.html' %}
+</head>
+<body class="workspace-app" data-workspace="guandan">
+<main class="portal-shell gd-shell">
+  <section class="gd-heading">
+    <div><div class="gd-period"><span class="gd-limited">长期活动</span><span id="gd-period">正在读取活动时间…</span></div><h1>全民掼蛋挑战赛</h1><p>只读查询官方活动状态、剩余次数、可抽奖品与中奖记录；抽奖需逐次手动确认。</p></div>
+    <div class="gd-heading-actions"><button id="gd-refresh" class="secondary" type="button">刷新</button><button id="gd-configure" class="primary" type="button" disabled>自动设置</button></div>
+  </section>
+  <p id="gd-warning" class="gd-notice" role="status" hidden></p><p id="gd-feedback" class="gd-feedback" role="status" hidden></p>
+  <section id="gd-ended" class="gd-ended" hidden><h2>活动已结束</h2><p>后台查询已停止，已记录的中奖信息仍可在下方查看。可前往平台管理永久移除此活动。</p></section>
+  <div class="workspace-account-layout">
+  {% with account_table="gd-accounts" %}{% include "workspace_account_index.html" %}{% endwith %}
+  <div class="workspace-account-content">
+  <section class="gd-panel" aria-label="全民掼蛋挑战赛账号情况">
+    <div class="gd-toolbar"><div><h2>共享账号 <span id="gd-total">—</span></h2><p id="gd-summary">正在读取各账号进度…</p></div><div class="gd-filters"><select id="gd-filter" aria-label="筛选活动状态"><option value="all">全部账号</option><option value="chance">有抽奖次数</option><option value="coupons">有可抽奖品</option><option value="records">有中奖记录</option><option value="attention">需要处理</option></select><input id="gd-search" type="search" placeholder="搜索备注或号码尾号" aria-label="搜索掼蛋账号" autocomplete="off"></div></div>
+    <div class="gd-auto-summary"><span id="gd-auto-summary">本活动不会自动抽奖。</span><span>北京时间</span></div>
+    <div class="gd-table-wrap"><table class="gd-table" aria-label="账号活动状态与奖品"><colgroup><col class="gd-col-account"><col class="gd-col-remain"><col class="gd-col-coupons"><col class="gd-col-tasks"><col class="gd-col-recent"><col class="gd-col-actions"></colgroup><thead><tr><th scope="col">共享账号</th><th scope="col">剩余次数</th><th scope="col">可抽奖品</th><th scope="col">官方任务</th><th scope="col">最近结果</th><th scope="col">操作</th></tr></thead><tbody id="gd-accounts"><tr><td class="gd-empty" colspan="6">正在读取各账号进度…</td></tr></tbody></table></div>
+    <div class="gd-panel-footer"><span id="gd-sync">北京时间</span><span>抽奖结果不确定时不会重复提交</span></div>
+  </section>
+  <details id="gd-rules" class="gd-rules" hidden><summary>活动规则</summary><p id="gd-rules-text"></p></details>
+  </div>
+  </div>
+</main>
+<dialog id="gd-settings" aria-labelledby="gd-settings-title"><form id="gd-settings-form">
+  <div class="gd-dialog-heading"><div><h2 id="gd-settings-title">自动查询设置</h2><p>应用于所有有效账号，无需逐个选择。</p></div><button id="gd-settings-close" class="close quiet" type="button" aria-label="关闭自动设置">×</button></div>
+  <label class="gd-toggle"><span><strong>每日自动查询</strong><small>只读取官方活动状态与剩余次数，不会提交任何抽奖。</small></span><input id="gd-enabled" type="checkbox" checked role="switch"></label>
+  <div class="gd-field"><label for="gd-refresh-time">每日查询时间 <small>北京时间，精确到分</small></label><input id="gd-refresh-time" type="time" value="09:00" required></div>
+  <p class="gd-settings-note">本活动包不提供自动抽奖。抽奖涉及实物与话费券，只在页面内逐次手动确认后提交一次；提交前先记录意图，结果不确定时保留标记并等待人工核实。</p>
+  <p id="gd-settings-error" class="gd-dialog-error" role="alert" hidden></p><div class="gd-dialog-actions"><button id="gd-settings-cancel" class="secondary" type="button">取消</button><button id="gd-settings-save" class="primary" type="submit">保存设置</button></div>
+</form></dialog>
+<dialog id="gd-draw" aria-labelledby="gd-draw-title"><form id="gd-draw-form">
+  <div class="gd-dialog-heading"><div><h2 id="gd-draw-title">提交一次抽奖</h2><p id="gd-draw-account"></p></div><button id="gd-draw-close" class="close quiet" type="button" aria-label="关闭抽奖确认">×</button></div>
+  <div class="gd-field"><label for="gd-draw-component">抽奖组件</label><select id="gd-draw-component"></select></div>
+  <div class="gd-field"><label for="gd-draw-prize">可抽奖品 <small>仅列出官方当前返回的可领券</small></label><select id="gd-draw-prize"></select></div>
+  <p id="gd-draw-note" class="gd-settings-note"></p>
+  <label class="gd-toggle"><span><strong>我已确认提交</strong><small>提交后不可撤销；结果不确定时不会自动重试。</small></span><input id="gd-draw-confirm" type="checkbox" role="switch"></label>
+  <p id="gd-draw-error" class="gd-dialog-error" role="alert" hidden></p><div class="gd-dialog-actions"><button id="gd-draw-cancel" class="secondary" type="button">取消</button><button id="gd-draw-submit" class="primary" type="submit" disabled>提交抽奖</button></div>
+</form></dialog>
+<dialog id="gd-records" aria-labelledby="gd-records-title"><div class="gd-dialog-heading"><div><h2 id="gd-records-title">中奖记录</h2><p id="gd-records-account"></p></div><button id="gd-records-close" class="close quiet" type="button" aria-label="关闭中奖记录">×</button></div><div id="gd-records-list" class="gd-records-list"></div></dialog>
+</body>
+</html>

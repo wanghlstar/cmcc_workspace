@@ -622,19 +622,18 @@ class KoulingSchedulerTests(unittest.TestCase):
         scheduler.forget('acc-1')
         self.assertNotIn('acc-1', scheduler.data['route_tags'])
 
-    def test_automatic_tasks_are_silent_outside_tuesday_and_thursday(self):
+    def test_automatic_tasks_are_available_every_day_in_window(self):
         scheduler = self._make_scheduler(object())
         queued = []
         with patch.object(scheduler, 'queue', side_effect=lambda *a, **kw: queued.append((a, kw))):
             self.clock = datetime(2026, 12, 2, 9, 0, tzinfo=SHANGHAI)  # Wednesday
             scheduler.tick()
-            self.assertEqual(queued, [])
-            self.assertFalse(scheduler.status()['schedule']['today_active'])
+            self.assertEqual(queued, [(('acc-1', 'prepare'), {'automatic': True})])
 
+            queued.clear()
             self.clock = datetime(2026, 12, 3, 9, 0, tzinfo=SHANGHAI)  # Thursday
             scheduler.tick()
             self.assertEqual(queued, [(('acc-1', 'prepare'), {'automatic': True})])
-            self.assertTrue(scheduler.status()['schedule']['today_active'])
 
     def test_waiting_window_aligns_to_10am_or_preview_time_and_stops_at_23(self):
         class WaitingScript:

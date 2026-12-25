@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>年度通信人设 · 本地工具台</title><link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/static/portal.css"><link rel="stylesheet" href="/static/workspace.css">
+  <link rel="stylesheet" href="/static/mobile.css?v=mobile-1">
+  <link rel="stylesheet" href="/activities/bill26/static/bill26.css">
+  <script src="/static/workspace.js" defer></script><script src="/static/mobile.js?v=mobile-1" defer></script>
+  <script src="/activities/bill26/static/bill26.js" defer></script>
+  {% include 'theme_head.html' %}
+</head>
+<body class="workspace-app" data-workspace="bill26">
+<main class="portal-shell b26-shell">
+  <section class="b26-heading">
+    <div>
+      <p class="b26-kicker">中国移动活动</p>
+      <h1>2026 年度通信人设</h1>
+      <p id="b26-period" class="b26-period">正在读取活动时间…</p>
+      <p class="b26-note">抽奖券来源＝答题 + 组队；本页所有提交都在本地页面内完成，结果不确定时不会自动重放。</p>
+    </div>
+    <div class="b26-actions">
+      <button id="b26-refresh" class="secondary" type="button">刷新本地记录</button>
+      <a class="b26-link" href="https://wx.10086.cn/hlwyxhdhub/act-bill26/1026120226" target="_blank" rel="noopener">官方活动页（仅参考）</a>
+    </div>
+  </section>
+  <p id="b26-warning" class="b26-warning" role="status" hidden></p>
+  <p id="b26-feedback" class="b26-feedback" role="status" hidden></p>
+
+  <section class="b26-panel" aria-label="年度通信人设账号情况">
+    <div class="b26-toolbar">
+      <div><h2>共享账号 <span id="b26-total">—</span></h2><p id="b26-summary">正在读取状态…</p></div>
+    </div>
+    <div class="b26-table-wrap">
+      <table class="b26-table" aria-label="账号活动状态">
+        <thead><tr><th scope="col">共享账号</th><th scope="col">账号状态</th><th scope="col">官方查询</th>
+          <th scope="col">抽奖券 / 答题</th><th scope="col">操作</th></tr></thead>
+        <tbody id="b26-accounts"><tr><td class="b26-empty" colspan="5">正在读取各账号状态…</td></tr></tbody>
+      </table>
+    </div>
+    <footer class="b26-footer"><span id="b26-sync">北京时间</span><span>提交前必须确认；不确定结果不会重复提交</span></footer>
+  </section>
+
+  <section id="b26-detail" class="b26-panel" aria-label="账号操作" hidden>
+    <h2 id="b26-detail-title">账号操作</h2>
+    <p id="b26-detail-note" class="b26-note"></p>
+
+    <div class="b26-block">
+      <h3>官方授权状态</h3>
+      <p id="b26-auth" class="b26-note">官方授权状态以查询结果为准。</p>
+      <p class="b26-note">本页不代为授权：官方授权同意只能在官方活动页完成，本页只读取 userInfo 的授权状态。
+        报告与题目来自官方页面主数据装载接口 prepare（agree=1），随“查询官方状态”装载，不是授权提交。</p>
+    </div>
+
+    <div class="b26-block">
+      <h3>答题</h3>
+      <div id="b26-quiz" class="b26-quiz"><p class="b26-empty">查询官方状态后显示题目（题目来自 prepare）。</p></div>
+      <button id="b26-answer" class="primary" type="button" disabled>提交所选答案</button>
+    </div>
+
+    <div class="b26-block">
+      <h3>组队</h3>
+      <p id="b26-match-note" class="b26-note">本轮名额以官方查询结果为准。</p>
+      <label class="b26-field">对方暗号
+        <input id="b26-report" type="text" maxlength="8" autocomplete="off" placeholder="输入对方分享的 8 位字母数字暗号">
+      </label>
+      <button id="b26-match" class="primary" type="button" disabled>提交组队</button>
+      <div id="b26-matches" class="b26-list"></div>
+      <button id="b26-ack" class="secondary" type="button" disabled>确认发券</button>
+    </div>
+
+    <div class="b26-block">
+      <h3>抽奖</h3>
+      <p id="b26-tickets" class="b26-note">抽奖券数量以官方查询结果为准。</p>
+      <button id="b26-draw" class="primary" type="button" disabled>抽奖一次</button>
+      <div id="b26-prizes" class="b26-list"></div>
+    </div>
+
+    <div class="b26-block">
+      <h3>全站中奖公示（rewardList）</h3>
+      <p class="b26-note">官方该接口返回的是全站中奖名单，不是本账号奖励；仅展示奖项与脱敏尾号供参考。</p>
+      <div id="b26-rewards" class="b26-list"></div>
+    </div>
+
+    <div class="b26-block">
+      <h3>待核实提交</h3>
+      <p id="b26-pending" class="b26-note">无</p>
+      <button id="b26-clear" class="secondary" type="button" disabled>我已在官方核对，清除标记</button>
+    </div>
+  </section>
+
+  <section class="b26-panel b26-unverified" aria-label="未核实事项">
+    <h2>未接通 / 未核实（如实标注）</h2>
+    <ul>
+      <li>活动开始时间未核实，仅确认活动至 2027-01-25。</li>
+      <li>题目与报告来自 prepare（body {"agree":1}）的 data.quiz.questions / data.report，响应结构未实测；
+        解析不到就留空，答题按钮不会给出。</li>
+      <li>prepare 是否落库“同意”、是否幂等、重复调用是否重复发券未实测：只在点击“查询官方状态”时随页面装载调用一次，不后台轮询。</li>
+      <li>续答进度取 prepare.quiz.answeredCount；entry.flow 实测没有 answeredCount，questionCount / nextQid 语义未核实。</li>
+      <li>rewardList 为全站中奖公示（含 provinceCode/prizeInfo/phoneMask），不是本人奖励列表。</li>
+      <li>各写接口（submit/match/ackEvent/draw）的完整响应字段未核实：本包尚未调用过任何写接口。</li>
+      <li>答题 submit 是否强制校验风控 constId 未核实：提交前按官方口径取 _zw.ConstID 令牌
+        （轻量缓存请求 / 内嵌 V8 固定 SDK），取不到则与官方前端一样不带 constId 提交。</li>
+      <li>官方授权同意（authReport）与打开报告（openReport）本包不调用：授权只能在官方页面完成。</li>
+      <li>每日到访赠券由官方在进入页面时判定，本包无对应写接口；抽奖券仅来自答题与组队。</li>
+    </ul>
+  </section>
+</main>
+</body>
+</html>

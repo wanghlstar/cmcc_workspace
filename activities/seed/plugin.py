@@ -4,7 +4,7 @@ from flask import Blueprint, jsonify, request
 from workspace.ui_assets import render_ui_page
 
 from .client import SeedError
-from .scheduler import SCOPE, SeedScheduler
+from .scheduler import KINDS, SCOPE, SeedScheduler
 
 
 class Controller:
@@ -12,9 +12,13 @@ class Controller:
     cleanup_storage_prefixes = ()
     cleanup_credential_scopes = ()
 
-    def __init__(self, credentials, accounts, storage, automation=None):
+    def __init__(self, app, credentials, accounts, storage):
         self.deleted = False
-        self.scheduler = SeedScheduler(credentials, accounts, storage=storage, automation=automation)
+        self.scheduler = SeedScheduler(
+            credentials, accounts, storage=storage,
+            automation=app.extensions.get('account_automation'),
+            credential_cache=app.extensions.get('credential_cache'),
+        )
 
     def metadata(self):
         return self.scheduler.metadata()
@@ -30,8 +34,7 @@ class Controller:
 
 
 def register(app, credentials, accounts, storage):
-    controller = Controller(credentials, accounts, storage,
-                            automation=app.extensions.get('account_automation'))
+    controller = Controller(app, credentials, accounts, storage)
     blueprint = Blueprint('seed', __name__, template_folder='templates', static_folder='static',
                           static_url_path='/activities/seed/static')
 
@@ -62,7 +65,14 @@ def register(app, credentials, accounts, storage):
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict) or not isinstance(payload.get('id'), str):
             raise SeedError('请选择要执行的账号。', 'INVALID_OPERATION', 400)
-        return jsonify(controller.scheduler.run(payload['id'], manual=True))
+        kind = payload.get('kind', 'run')
+        if kind not in KINDS:
+            raise SeedError('请选择有效的操作。', 'INVALID_OPERATION', 400)
+        if kind == 'sign' and payload.get('confirmed') is not True:
+            raise SeedError('签到提交会消耗当日机会，请确认后再提交。', 'CONFIRM_REQUIRED', 400)
+        return jsonify(controller.scheduler.run(
+            payload['id'], manual=True, kind=kind,
+            confirmed=payload.get('confirmed') is True))
 
     app.register_blueprint(blueprint)
     return controller

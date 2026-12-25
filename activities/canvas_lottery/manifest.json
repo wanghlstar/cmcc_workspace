@@ -1,0 +1,10 @@
+{
+  "format_version": 1,
+  "id": "canvas-lottery",
+  "version": "1.0.0",
+  "title": "画布抽奖",
+  "module": "activities.canvas_lottery.plugin",
+  "home": "/canvas-lottery",
+  "temporary": true,
+  "navigation": "main"
+}

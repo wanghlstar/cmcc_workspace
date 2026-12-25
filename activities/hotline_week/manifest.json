@@ -1,0 +1,11 @@
+{
+  "format_version": 1,
+  "id": "hotline-week",
+  "version": "1.0.0",
+  "title": "热线七日礼",
+  "module": "activities.hotline_week.plugin",
+  "home": "/hotline-week",
+  "temporary": true,
+  "navigation": "main"
+}
+

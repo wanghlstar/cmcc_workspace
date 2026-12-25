@@ -233,7 +233,10 @@ class CredentialCache:
             return deepcopy(saved['data'])
 
     def invalidate(self, client):
-        scope,snapshot,_,_,generation = client._credential_binding
+        binding = getattr(client, '_credential_binding', None)
+        if binding is None:
+            return
+        scope,snapshot,_,_,generation = binding
         key = scope,self.account(snapshot)
         with self._key_lock(*key), self.lock:
             current = self.entries.get(key)
@@ -243,7 +246,10 @@ class CredentialCache:
 
     def sync(self, client, *, data=None):
         """Persist server-rotated cookies for the same established auth generation."""
-        scope,snapshot,_,headers,generation = client._credential_binding
+        binding = getattr(client, '_credential_binding', None)
+        if binding is None:
+            return
+        scope,snapshot,_,headers,generation = binding
         key = scope,self.account(snapshot)
         with self._key_lock(*key), self.lock:
             saved = self.entries.get(key)
@@ -266,7 +272,10 @@ class CredentialCache:
         """One recovery after an explicit auth rejection of a read-only request."""
         if getattr(client,'_credential_recovered',False):return False
         client._credential_recovered = True
-        scope,snapshot,initialize,headers,_ = client._credential_binding
+        binding = getattr(client, '_credential_binding', None)
+        if binding is None:
+            return False
+        scope,snapshot,initialize,headers,_ = binding
         self.invalidate(client)
         client.cookies.clear()
         for header in headers:client.headers.pop(header,None)

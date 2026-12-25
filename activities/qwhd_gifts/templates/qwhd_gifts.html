@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>QWHD 活动好礼 · 本地工具台</title><link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/static/portal.css"><link rel="stylesheet" href="/static/workspace.css">
+  <link rel="stylesheet" href="/static/mobile.css?v=mobile-1">
+  <link rel="stylesheet" href="/activities/qwhd-gifts/static/qwhd-gifts.css">
+  <script src="/static/workspace.js" defer></script><script src="/static/mobile.js?v=mobile-1" defer></script>
+  <script src="/activities/qwhd-gifts/static/qwhd-gifts.js" defer></script>
+  {% include 'theme_head.html' %}
+</head>
+<body class="workspace-app" data-workspace="qwhd-gifts">
+<main class="portal-shell qg-shell">
+  <section class="qg-heading">
+    <div>
+      <p class="qg-kicker">中国移动活动 · wx.10086.cn/qwhdhub</p>
+      <h1>QWHD 活动好礼</h1>
+      <p class="qg-note">页面只读本地记录；点击「查询」才会按需访问官方接口。领取先查后提交，结果不确定不会自动重放；验证码只在您点击「获取验证码」后发送。</p>
+    </div>
+    <div class="qg-actions">
+      <label for="qg-account">共享账号</label>
+      <select id="qg-account"></select>
+      <button id="qg-refresh" class="secondary" type="button">刷新本地记录</button>
+    </div>
+  </section>
+  <p id="qg-warning" class="qg-warning" role="status" hidden></p>
+  <p id="qg-feedback" class="qg-feedback" role="status" hidden></p>
+  <section id="qg-activities" class="qg-activities" aria-label="活动列表"></section>
+  <footer class="qg-footer">
+    <span id="qg-sync">北京时间</span>
+    <span>官方入口链接仅作参考，不代替本地流程</span>
+  </footer>
+</main>
+</body>
+</html>

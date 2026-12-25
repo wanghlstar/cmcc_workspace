@@ -55,10 +55,10 @@ else:
             cookie.secure = secure
 
     class Session:
-        def __init__(self, **_desktop_options):
+        def __init__(self, headers=None, **_desktop_options):
             self.clients = {version: httpx.Client(transport=NativeTransport(version == 2), follow_redirects=False)
                             for version in (1, 2)}
-            self.headers = httpx.Headers()
+            self.headers = httpx.Headers(headers or {})
             self.cookies = Cookies()
 
         def request(self, method, url, *, timeout=30, allow_redirects=True, stream=False,

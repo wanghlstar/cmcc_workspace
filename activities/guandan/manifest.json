@@ -1,0 +1,10 @@
+{
+  "format_version": 1,
+  "id": "guandan",
+  "version": "1.0.0",
+  "title": "全民掼蛋挑战赛",
+  "module": "activities.guandan.plugin",
+  "home": "/guandan",
+  "temporary": true,
+  "navigation": "main"
+}

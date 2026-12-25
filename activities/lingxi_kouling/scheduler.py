@@ -28,8 +28,6 @@ from .client import (
 SCOPE = 'lingxi-kouling'
 ACTIVE_START_HOUR = 10
 ACTIVE_END_HOUR = 23
-ACTIVE_WEEKDAYS = (2, 4)
-ACTIVE_WEEKDAY_LABELS = ('周二', '周四')
 SETTINGS = {
     'enabled': True,
     'fetch_time': '09:00:00',
@@ -40,6 +38,10 @@ SETTINGS = {
 LOGIN_RETRY_CODES = frozenset({'APP_LOGIN_REQUIRED', 'ACTIVITY_LOGIN_REQUIRED', 'LINGXI_AUTH_REQUIRED'})
 DEFAULT_CAMPAIGN = {'title': '灵犀口令红包', 'component_id': '', 'rules': ''}
 _HHMMSS_RE = re.compile(r'^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$')
+_CN_TIME_RE = re.compile(
+    r'(?:(\d{4})\s*年)?\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日\s*(\d{1,2})\s*[:：]\s*(\d{2})(?:\s*[:：]\s*(\d{2}))?'
+)
+_RELEASE_HINT_KEYS = ('nextReleaseText', 'nextStartTime', 'nextTime', 'startTime', 'publishTime', 'tip', 'msg', 'notice')
 
 
 def clean_message(value) -> str:
@@ -86,6 +88,54 @@ def _preview_word_from_data(data: dict) -> str:
     return ''
 
 
+def _release_hint_text(data: dict) -> str:
+    """取出官方给出的发布时间提示原文（优先 nextReleaseText，其次常见字段）。"""
+    if not isinstance(data, dict):
+        return ''
+    for key in _RELEASE_HINT_KEYS:
+        value = data.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()[:120]
+    return ''
+
+
+def _parse_release_time(now: datetime, value) -> datetime | None:
+    """解析「下期发布时间」，兼容 ISO、时间戳与「12月15日10:00:00」这类中文写法。"""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return parse_server_time(value)
+    text = str(value).strip()
+    if not text:
+        return None
+    parsed = parse_server_time(text)
+    if parsed is not None:
+        return parsed
+    match = _CN_TIME_RE.search(text)
+    if match is None:
+        return None
+    year = int(match.group(1)) if match.group(1) else now.year
+    try:
+        candidate = datetime(
+            year,
+            int(match.group(2)),
+            int(match.group(3)),
+            int(match.group(4)),
+            int(match.group(5)),
+            int(match.group(6) or 0),
+            tzinfo=now.tzinfo,
+        )
+    except ValueError:
+        return None
+    if not match.group(1) and candidate < now - timedelta(days=180):
+        # 官方不带年份：落在半年前说明是跨年预告（12 月说次年 1 月的事）。
+        try:
+            candidate = candidate.replace(year=year + 1)
+        except ValueError:
+            return None
+    return candidate
+
+
 def _next_hint_from_data(code: str, data: dict) -> str:
     if not isinstance(data, dict):
         return ''
@@ -94,11 +144,9 @@ def _next_hint_from_data(code: str, data: dict) -> str:
         preview_word = _preview_word_from_data(data)
         if preview_word:
             parts.append(f'预告口令：{preview_word[:60]}')
-    for key in ('nextStartTime', 'nextTime', 'startTime', 'publishTime', 'tip', 'msg', 'notice'):
-        value = data.get(key)
-        if isinstance(value, str) and value.strip():
-            parts.append(value.strip()[:120])
-            break
+    hint = _release_hint_text(data)
+    if hint:
+        parts.append(f'下期发布：{hint}')
     return ' · '.join(parts)[:160]
 
 
@@ -109,10 +157,21 @@ def _next_wait_retry(now: datetime, data: dict) -> datetime | None:
     if now >= window_end:
         return None
     if isinstance(data, dict):
-        for key in ('nextStartTime', 'nextTime', 'startTime', 'publishTime'):
-            parsed = parse_server_time(data.get(key))
-            if parsed is not None and parsed.date() == now.date() and now < parsed < window_end:
+        for key in ('nextReleaseText', 'nextStartTime', 'nextTime', 'startTime', 'publishTime'):
+            parsed = _parse_release_time(now, data.get(key))
+            if parsed is None:
+                continue
+            if parsed.date() != now.date():
+                # 官方明说的是别的日期：今天确实没有机会，不必再空转复查。
+                if parsed > window_end:
+                    return None
+                continue
+            if now < parsed < window_end:
                 return max(parsed + timedelta(seconds=2), now + timedelta(seconds=60))
+            if parsed <= now < window_end and now - parsed <= timedelta(hours=2):
+                # 官方给的发布时间刚过但仍是等待态（CAN_ADVANCE / 未到点）：短间隔复查，
+                # 复查次数仍受 wait_checks 上限约束，不会无限轮询。
+                return now + timedelta(minutes=5)
     if now < window_start:
         return window_start
     candidate = now + timedelta(minutes=60)
@@ -124,6 +183,18 @@ def _parse_hms(now: datetime, value: str) -> datetime:
     if len(parts) == 2:
         parts.append(0)
     return now.replace(hour=parts[0], minute=parts[1], second=parts[2], microsecond=0)
+
+
+def _next_prefetch_retry(now: datetime, release: datetime | None) -> datetime:
+    """提前取词的复查时刻：默认 15 分钟后；官方发布时间就在今天时贴住它，错过提前抢时间。"""
+    default = now + timedelta(minutes=15)
+    if release is None or release.date() != now.date():
+        return default
+    if now < release:
+        return min(default, release)
+    if now - release <= timedelta(hours=2):
+        return now + timedelta(minutes=5)
+    return default
 
 
 class KoulingScheduler:
@@ -213,8 +284,7 @@ class KoulingScheduler:
         with self.lock:
             campaign = deepcopy(self.data['campaign'])
         now = self.now()
-        return {**campaign, 'active': True, 'ended': False, 'server_time': now.isoformat(),
-                'active_weekdays': list(ACTIVE_WEEKDAYS), 'active_weekday_labels': list(ACTIVE_WEEKDAY_LABELS)}
+        return {**campaign, 'active': True, 'ended': False, 'server_time': now.isoformat()}
 
     def status(self) -> dict:
         today = self.now().date().isoformat()
@@ -237,19 +307,12 @@ class KoulingScheduler:
                         'refreshing': account['id'] in self.reading,
                     }
                 )
-        now = self.now()
         return {
             'accounts': rows,
             'settings': _normalize_settings(data.get('settings')),
             'campaign': self.metadata(),
-            'schedule': {
-                'active_weekdays': list(ACTIVE_WEEKDAYS),
-                'active_weekday_labels': list(ACTIVE_WEEKDAY_LABELS),
-                'today_active': now.isoweekday() in ACTIVE_WEEKDAYS,
-                'text': '、'.join(ACTIVE_WEEKDAY_LABELS),
-            },
             'warning': self.warning,
-            'server_time': now.isoformat(),
+            'server_time': self.now().isoformat(),
         }
 
     def settings(self, payload) -> dict:
@@ -521,7 +584,8 @@ class KoulingScheduler:
             with self.client_factory(login_id).connect() as client:
                 raw = client.observe(refresh_config=True)
                 code = raw['code']
-                preview_word = _preview_word_from_data(raw.get('data') or {})
+                data_block = raw.get('data') or {}
+                preview_word = _preview_word_from_data(data_block)
                 token_ready = False
                 if code in ('SUCCESS', 'HAVE_NEW') and preview_word:
                     self._resolve_lingxi_token(login_id)
@@ -556,15 +620,29 @@ class KoulingScheduler:
                     return
 
                 # Word not published yet -> recheck every 15 minutes until submit_time
+                hint = _next_hint_from_data(code, data_block)
+                suffix = f'（{hint}）' if hint else ''
+                release = _parse_release_time(self.now(), data_block.get('nextReleaseText'))
+                later_day = release is not None and release.date() > self.now().date()
                 self._record(
                     login_id,
                     'waiting',
-                    f'提前取词结果：{STATES[code]}，将在发送前每隔 15 分钟复查一次。',
+                    f'提前取词结果：{STATES[code]}{suffix}，'
+                    + ('今天不发这一期，到点后再取词。' if later_day else '将在发送前每隔 15 分钟复查一次。'),
                     code=code,
                 )
                 if automatic:
                     prev = self.data['prefetch'].get(login_id, {})
                     attempts = prev.get('attempts', 0) + 1 if prev.get('date') == today else 1
+                    if later_day:
+                        # 官方已经明说下期在别的日期：今天不需要反复取词，等发送时刻再核对一次即可。
+                        self._change(
+                            lambda data: data['prefetch'].__setitem__(
+                                login_id,
+                                {'date': today, 'done': True, 'code': code, 'attempts': attempts, 'retry_at': ''},
+                            )
+                        )
+                        return
                     self._change(
                         lambda data: data['prefetch'].__setitem__(
                             login_id,
@@ -573,7 +651,7 @@ class KoulingScheduler:
                                 'done': False,
                                 'code': code,
                                 'attempts': attempts,
-                                'retry_at': (self.now() + timedelta(minutes=15)).isoformat(),
+                                'retry_at': _next_prefetch_retry(self.now(), release).isoformat(),
                             },
                         )
                     )
@@ -1007,8 +1085,6 @@ class KoulingScheduler:
         now = self.now()
         settings = _normalize_settings(self.data.get('settings'))
         if not settings.get('enabled') or now.hour >= ACTIVE_END_HOUR:
-            return
-        if now.isoweekday() not in ACTIVE_WEEKDAYS:
             return
 
         today = now.date().isoformat()

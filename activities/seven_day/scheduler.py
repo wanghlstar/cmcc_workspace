@@ -1,25 +1,31 @@
-"""Finite campaign automation over the shared login pool, with durable intents."""
+"""本期「七日打卡分百万（含天天来夺宝）」调度：只读查官方进度 → 满足条件才提交 → 提交后回查官方确认。
+
+写路径只有一条：activities/prize/clockIn（Wheel 信封）。提交前先落 pending 记录，
+提交后一律用 consecutiveClockInQuery + activityOrderListNew 回查官方确认；
+结果不确定（网络中断 / 非预期返回 / 回查未确认）只记录、不重放。
+天天来夺宝抽奖与分享任务的写接口本期未实测，调度器不提交，只展示官方进度。
+"""
 from copy import deepcopy
 from datetime import datetime, timedelta
 import logging
-import math
 import re
 from threading import Event, RLock, Thread
 import time
 
-from features.checkin.flash import run_flash_burst
 from recharge.cmcc import SHANGHAI
 from workspace.accounts.pool import accounts_load_error
 from workspace.accounts.storage import LoginStorageError
 from workspace.feature_runtime import bind_regular_executor, feature_running, shutdown_regular_executor
-from .client import SevenDayClient, SevenDayError, DEFAULT_CAMPAIGN, DRAW_PRIZES, campaign_config
+from .client import DEFAULT_CAMPAIGN, SevenDayClient, SevenDayError, campaign_config
 
-DEFAULT_SETTINGS = {'signin_enabled': True, 'signin_time': '00:01', 'draw_enabled': True,
-                    'burst_count': 5, 'burst_interval': .2,
+DEFAULT_SETTINGS = {'signin_enabled': True, 'signin_time': '00:01',
                     'retry_interval_minutes': 5, 'max_attempts': 5}
 HISTORY_RETENTION_DAYS = 180
 _DAY_KEY = re.compile(r'\d{4}-\d{2}-\d{2}')
 _PROTECTED_STATES = frozenset({'running', 'submitted', 'unknown', 'uncertain', 'payment_required'})
+# 本期未接通的写能力：页面只展示，不提供提交入口。
+CAPABILITIES = {'signin': True, 'draw': False, 'share': False, 'sms_claim': False}
+NOT_CONNECTED_MESSAGE = '天天来夺宝抽奖与分享任务的写接口本期未接通，页面仅展示官方进度'
 
 
 def _is_protected_record(record):
@@ -34,6 +40,25 @@ def _is_protected_record(record):
     return False
 
 
+def _block_reason(kind, observation):
+    """写操作前的只读闸门：返回非空字符串即不提交。"""
+    if not observation.get('eligible'):
+        return '官方未返回成长值信息，暂无法参与活动'
+    if kind == 'signin':
+        if observation.get('checked_today'):
+            return '今日已打卡'
+        if observation.get('completed'):
+            return '本期连续打卡已完成'
+        if observation.get('sold_out'):
+            return '三个节点红包均已售罄'
+        return ''
+    if kind == 'draw':
+        if int(observation.get('chances') or 0) <= 0:
+            return '今日夺宝次数为 0'
+        return NOT_CONNECTED_MESSAGE
+    return '不支持的操作'
+
+
 class SevenDayScheduler:
     def __init__(self, credentials, accounts, *, storage=None, client_factory=SevenDayClient,
                  now=None, executor=None, config_loader=campaign_config):
@@ -46,7 +71,7 @@ class SevenDayScheduler:
         )
         self.thread = None
         self.running, self.pending, self.due, self.revisions = set(), {}, {}, {}
-        self.prepared, self.config_due = {}, 0
+        self.config_due = 0
         self.restored = set()
         self.warning = self.load_error = ''
         self.data = {'settings': dict(DEFAULT_SETTINGS), 'observations': {}, 'records': {},
@@ -63,15 +88,6 @@ class SevenDayScheduler:
         for key, value in DEFAULT_SETTINGS.items():
             self.data['settings'].setdefault(key, value)
         self.data.setdefault('attempts', {})
-        for login_id, days in self.data['records'].items():
-            for day, records in days.items():
-                check = records.get('check', {})
-                if (check.get('code') == 'INELIGIBLE'
-                        and check.get('message') == '官方未返回可参与的网龄资格，请在APP确认'):
-                    check.update(code='QUALIFICATION_CHECK_PENDING', message='此前本地资格校验误拦截，等待重新核对官方进度')
-                    attempt = self.data['attempts'].get(login_id, {}).get(day, {})
-                    if attempt.get('state') == 'ineligible':
-                        attempt['state'] = 'failed'
 
     def _prune_history(self, data):
         cutoff = (self.now().date() - timedelta(days=HISTORY_RETENTION_DAYS)).isoformat()
@@ -129,29 +145,24 @@ class SevenDayScheduler:
         end_reason = 'time_expired' if now >= end else None
         ended = end_reason is not None
         return {**value, 'active': start <= now < end and not ended, 'ended': ended,
-                'end_reason': end_reason, 'server_time': now.isoformat()}
+                'end_reason': end_reason, 'server_time': now.isoformat(),
+                'capabilities': dict(CAPABILITIES)}
 
-    def _available(self, *, reward=False):
+    def _available(self):
         campaign = self.metadata()
         if not campaign['active']:
             raise SevenDayError('活动已结束' if campaign['ended'] else '活动尚未开始', 'ACTIVITY_CLOSED', 409)
-        if reward and campaign.get('sold_out'):
-            raise SevenDayError('打卡红包已抢完，天天来夺宝按官方次数参与', 'REWARD_SOLD_OUT', 409)
 
     def update_settings(self, payload):
         settings = {key: payload.get(key, self.data['settings'][key]) for key in DEFAULT_SETTINGS}
-        if (not isinstance(settings['signin_enabled'], bool) or not isinstance(settings['draw_enabled'], bool)
+        if (not isinstance(settings['signin_enabled'], bool)
                 or not isinstance(settings['signin_time'], str)
                 or not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', settings['signin_time'])
-                or isinstance(settings['burst_count'], bool) or not isinstance(settings['burst_count'], int)
-                or not 1 <= settings['burst_count'] <= 40
-                or isinstance(settings['burst_interval'], bool) or not isinstance(settings['burst_interval'], (int, float))
-                or not math.isfinite(settings['burst_interval']) or not .05 <= settings['burst_interval'] <= 5
                 or isinstance(settings['retry_interval_minutes'], bool) or not isinstance(settings['retry_interval_minutes'], int)
                 or not 1 <= settings['retry_interval_minutes'] <= 1440
                 or isinstance(settings['max_attempts'], bool) or not isinstance(settings['max_attempts'], int)
                 or not 1 <= settings['max_attempts'] <= 100):
-            raise SevenDayError('请填写有效时间；夺宝1–40次、间隔0.05–5秒；失败间隔1–1440分钟、每日最多1–100次（含首次）', 'INVALID_SETTINGS', 400)
+            raise SevenDayError('请填写有效时间；失败间隔1–1440分钟、每日最多1–100次（含首次）', 'INVALID_SETTINGS', 400)
         with self.lock:
             updated = deepcopy(self.data)
             updated['settings'] = settings
@@ -179,7 +190,7 @@ class SevenDayScheduler:
     def forget(self, login_id):
         with self.lock:
             if self.busy_login(login_id):
-                raise SevenDayError('该账号正在执行或等待短信验证，请完成后退出。', 'ACCOUNT_BUSY', 409)
+                raise SevenDayError('该账号正在执行，请完成后退出。', 'ACCOUNT_BUSY', 409)
             updated = deepcopy(self.data)
             updated['observations'].pop(login_id, None)
             updated['records'].pop(login_id, None)
@@ -187,7 +198,6 @@ class SevenDayScheduler:
             self._commit(updated)
             self.due.pop(login_id, None)
             self.revisions.pop(login_id, None)
-            self.prepared.pop(login_id, None)
             self.restored.discard(login_id)
 
     def _record(self, login_id, kind, **fields):
@@ -210,37 +220,34 @@ class SevenDayScheduler:
     def _observe(self, login_id, observation, *, manual=False):
         with self.lock:
             updated = deepcopy(self.data)
-            old = updated['observations'].get(login_id, {})
-            # A no-prize draw may not appear in the official prize-order list.
-            if old.get('date') == observation['date'] and not observation.get('draw_prize'):
-                observation['draw_prize'] = old.get('draw_prize', '')
             updated['observations'][login_id] = {**observation, 'updated_at': self.now().isoformat()}
-            attempt = updated['attempts'].get(login_id, {}).get(observation['date'], {})
-            if attempt.get('state') == 'ineligible' and manual and observation.get('eligible') is True:
-                attempt.update(state='success', finished_at=self.now().isoformat())
+            today = self.now().date().isoformat()
             check = updated['records'].get(login_id, {}).get(observation['date'], {}).get('check')
             if check and check.get('code'):
-                if check.get('code') != 'INELIGIBLE' or (manual and observation.get('eligible') is True):
-                    check.pop('code', None)
-                    check.pop('uncertain', None)
-                    check.update(confirmed=True, message='已查询官方最新进度', at=self.now().isoformat())
-            if observation['checked_today'] and observation['date'] == self.now().date().isoformat():
-                sign = updated['records'].get(login_id, {}).get(observation['date'], {}).get('signin')
-                if sign:
+                check.pop('code', None)
+                check.pop('uncertain', None)
+                check.update(confirmed=True, message='已查询官方最新进度', at=self.now().isoformat())
+            if observation['checked_today'] and observation['date'] == today:
+                sign = updated['records'].get(login_id, {}).get(today, {}).get('signin')
+                if sign and not sign.get('confirmed'):
                     sign.pop('code', None)
                     sign.pop('uncertain', None)
-                    if not sign.get('confirmed'):
-                        sign.update(confirmed=True, message='官方已确认今日打卡', at=self.now().isoformat())
+                    sign.update(confirmed=True, message='官方已确认今日打卡', at=self.now().isoformat())
             self._commit(updated)
 
+    def _uncertain_signin_today(self, login_id, now):
+        with self.lock:
+            record = self.data['records'].get(login_id, {}).get(now.date().isoformat(), {}).get('signin', {})
+            return bool(record.get('uncertain') and not record.get('confirmed'))
+
     def _retry_due(self, login_id, now):
-        """One durable gate for automatic scheduling, direct enqueue and status."""
+        """自动调度的唯一闸门：状态、失败次数与重试间隔都取自本地持久记录。"""
         day = now.date().isoformat()
         attempt = self.data['attempts'].get(login_id, {}).get(day, {})
         check = self.data['records'].get(login_id, {}).get(day, {}).get('check', {})
         if (check.get('code') == 'INELIGIBLE' or attempt.get('state') == 'ineligible'
                 or attempt.get('failed_attempts', 0) >= self.data['settings']['max_attempts']):
-            return (now+timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+            return (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
         if attempt.get('state') in ('running', 'failed'):
             return datetime.fromisoformat(attempt.get('finished_at') or attempt['started_at']) + timedelta(
                 minutes=self.data['settings']['retry_interval_minutes'])
@@ -248,15 +255,12 @@ class SevenDayScheduler:
 
     def _done_today(self, login_id, now):
         observation = self.data['observations'].get(login_id, {})
-        settings = self.data['settings']
         return (observation.get('date') == now.date().isoformat()
-                and (not settings['signin_enabled'] or self.data['campaign'].get('sold_out') or observation.get('checked_today')
-                     or observation.get('completed') or observation.get('claimed'))
-                and (not settings['draw_enabled'] or observation.get('chances') == 0))
+                and (not self.data['settings']['signin_enabled']
+                     or observation.get('checked_today') or observation.get('completed')
+                     or observation.get('sold_out')))
 
     def login_restored(self, login_id):
-        # An actual user login can resume pending work once. Cookie/version
-        # maintenance never enters here or resets the daily failure budget.
         with self.lock:
             self.restored.add(login_id)
         self.wake.set()
@@ -271,22 +275,13 @@ class SevenDayScheduler:
                 records = self.data['records'].get(login_id, {}).get(day, {})
                 attempt = self.data['attempts'].get(login_id, {}).get(day, {})
                 observed = self.data['observations'].get(login_id, {})
-                errors = []
-                for kind, record in records.items():
-                    if not record.get('code') and not record.get('uncertain'):
-                        continue
-                    resolved = (kind == 'signin' and observed.get('date') == day and observed.get('checked_today')
-                        or kind == 'draw' and observed.get('date') == day and observed.get('chances') == 0
-                        or kind == 'claim' and observed.get('claimed')
-                        or kind == 'check' and self._done_today(login_id, now))
-                    if not resolved:
-                        errors.append(record)
+                errors = [record for kind, record in records.items()
+                          if (record.get('code') or record.get('uncertain'))
+                          and not (kind == 'signin' and observed.get('date') == day and observed.get('checked_today'))]
                 if self._done_today(login_id, now) and not errors:
                     continue
-                # One account row is one problem, regardless of retry count.
-                count += bool(account['status'] == 'login_required' or errors or
-                    attempt.get('state') in ('failed', 'ineligible') and not (
-                        observed.get('date') == day and observed.get('checked_today') and observed.get('chances') == 0))
+                count += bool(account['status'] == 'login_required' or errors
+                              or attempt.get('state') in ('failed', 'ineligible'))
             return count
 
     def status(self):
@@ -295,72 +290,64 @@ class SevenDayScheduler:
             self._expire_pending()
             settings = deepcopy(self.data['settings'])
             rows = []
+            now = self.now()
+            today_key = now.date().isoformat()
             for account in self.accounts():
                 login_id = account['id']
                 observation = deepcopy(self.data['observations'].get(login_id, {}))
-                if observation and observation.get('date') != self.now().date().isoformat():
-                    observation.update(checked_today=False, chances=None, draw_prize='')
+                if observation and observation.get('date') != today_key:
+                    observation.update(checked_today=False, chances=None)
                 records = self.data['records'].get(login_id, {})
                 entries = [r for values in records.values() for r in values.values()]
                 last = max(entries, key=lambda r: r.get('at', ''), default={})
-                now = self.now()
-                midnight = (now+timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-                check = records.get(now.date().isoformat(), {}).get('check', {})
-                attempt = self.data['attempts'].get(login_id, {}).get(now.date().isoformat(), {})
-                ineligible = check.get('code') == 'INELIGIBLE' or attempt.get('state') == 'ineligible'
-                if ineligible:
-                    observation['eligible'] = False
-                failed_attempts = attempt.get('failed_attempts', int(ineligible))
-                exhausted = failed_attempts >= settings['max_attempts']
+                check = records.get(today_key, {}).get('check', {})
+                attempt = self.data['attempts'].get(login_id, {}).get(today_key, {})
+                failed_attempts = attempt.get('failed_attempts', 0)
                 done = self._done_today(login_id, now)
-                if done:
-                    exhausted = False
+                exhausted = failed_attempts >= settings['max_attempts'] and not done
                 due = self.due.get(login_id, now)
                 retry_due = self._retry_due(login_id, now)
                 if retry_due:
                     due = max(due, retry_due)
-                candidates = []
-                today = observation.get('date') == now.date().isoformat()
-                if settings['signin_enabled'] and not campaign.get('sold_out') and not observation.get('completed') and not observation.get('claimed'):
-                    hour, minute = map(int, settings['signin_time'].split(':'))
-                    at = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-                    candidates.append(at+timedelta(days=1) if today and observation.get('checked_today') else max(now, at))
-                if settings['draw_enabled']:
-                    candidates.append(midnight if today and observation.get('chances') == 0 else now)
+                block = _block_reason('signin', observation) if observation else '尚未查询官方进度'
+                hour, minute = map(int, settings['signin_time'].split(':'))
+                at = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
                 rows.append({**account, 'running': login_id in self.running,
                              'observation': observation, 'last_run': last.get('at'),
                              'failed_attempts': failed_attempts, 'max_attempts': settings['max_attempts'],
                              'retry_exhausted': exhausted,
                              'activity_login_required': not done and check.get('code') == 'ACTIVITY_LOGIN_REQUIRED',
-                             'retry_message': '' if done else '资格未通过，今日已暂停自动尝试' if ineligible else
+                             'retry_message': '' if done else
                                 f"今日失败已达 {settings['max_attempts']} 次，明日再检查" if exhausted else
                                 f"今日失败 {failed_attempts}/{settings['max_attempts']} 次，间隔 {settings['retry_interval_minutes']} 分钟再试"
                                 if failed_attempts and attempt.get('state') == 'failed' else '',
-                             'message': ('今日打卡和夺宝均已完成' if settings['signin_enabled'] and settings['draw_enabled']
-                                         else '今日任务已完成')
-                                if done and last.get('code') in ('1','40','APP_UID_FAILED','ACTIVITY_LOGIN_REQUIRED')
-                                else last.get('message', observation.get('message', '等待自动检查')),
-                             'next_run': max(min(candidates), due).isoformat()
-                                if campaign['active'] and account['status'] == 'active' and candidates and login_id not in self.pending else None})
-            return {'campaign': campaign, 'settings': settings, 'accounts': rows, 'warning': self.warning}
+                             'message': last.get('message', observation.get('message', '等待自动检查')),
+                             'can_signin': bool(observation) and not block and not self._uncertain_signin_today(login_id, now),
+                             'signin_block': block,
+                             'draw_block': _block_reason('draw', observation) if observation else '尚未查询官方进度',
+                             'next_run': max(at, due).isoformat()
+                                if campaign['active'] and account['status'] == 'active'
+                                and settings['signin_enabled'] and login_id not in self.pending else None})
+            return {'campaign': campaign, 'settings': settings, 'accounts': rows, 'warning': self.warning,
+                    'capabilities': dict(CAPABILITIES)}
 
     def history(self, login_id):
         with self.lock:
             return deepcopy(self.data['records'].get(login_id, {}))
 
     def run(self, login_id, kind='refresh', *, target=None):
-        if kind not in ('signin', 'draw', 'refresh', 'automatic', 'prewarm', 'restored'):
-            raise SevenDayError('请选择打卡、夺宝或刷新', 'INVALID_KIND', 400)
-        self._available(reward=kind == 'signin')
+        if kind in ('draw', 'prewarm'):
+            raise SevenDayError(NOT_CONNECTED_MESSAGE, 'NOT_CONNECTED', 409)
+        if kind not in ('signin', 'refresh', 'automatic', 'restored'):
+            raise SevenDayError('请选择打卡或刷新', 'INVALID_KIND', 400)
+        self._available()
         self._account(login_id)
         with self.lock:
             self._expire_pending()
             if login_id in self.running or login_id in self.pending:
-                raise SevenDayError('该账号正在执行或等待短信验证', 'ACCOUNT_BUSY', 409)
+                raise SevenDayError('该账号正在执行', 'ACCOUNT_BUSY', 409)
             attempt_day = None
-            if kind == 'restored' and self._done_today(login_id, self.now()):
-                return {'message': '今日任务已完成，无需重复获取活动凭据'}
-            if kind in ('automatic', 'prewarm'):
+            if kind in ('automatic', 'restored'):
                 now = self.now()
                 planned = target or now
                 if self._done_today(login_id, planned):
@@ -371,7 +358,7 @@ class SevenDayScheduler:
                 attempt_day = planned.date().isoformat()
                 updated = deepcopy(self.data)
                 attempt = updated['attempts'].setdefault(login_id, {}).setdefault(attempt_day, {})
-                attempt.update(failed_attempts=attempt.get('failed_attempts', 0)+1,
+                attempt.update(failed_attempts=attempt.get('failed_attempts', 0) + 1,
                                state='running', started_at=now.isoformat())
                 attempt.pop('finished_at', None)
                 self._commit(updated)
@@ -394,78 +381,38 @@ class SevenDayScheduler:
             client = self.client_factory(lambda: self.credentials(login_id))
             self._available()
             client.connect()
+            # 1) 只读查官方进度
             observation = client.inspect(self.now())
             self._observe(login_id, observation, manual=kind == 'refresh')
-            if not self.data['campaign'].get('sold_out') and client.stock() == 0:
-                with self.lock:
-                    updated = deepcopy(self.data)
-                    updated['campaign']['sold_out'] = True
-                    self._commit(updated)
-            if target:
-                deadline = time.monotonic() + max(0, (target-self.now()).total_seconds())
-                while time.monotonic() < deadline and not self.quit.is_set() and feature_running():
-                    self.quit.wait(min(.1, deadline-time.monotonic()))
-                if self.quit.is_set() or not feature_running():
-                    return
-                observation = client.inspect(self.now())
-                self._observe(login_id, observation)
+            if kind == 'refresh':
+                self._record(login_id, 'refresh', message='已更新官方打卡进度')
+                return
             settings = dict(self.data['settings'])
             clock = self.now().strftime('%H:%M')
-            do_signin = not self.data['campaign'].get('sold_out') and (
-                kind == 'signin' or kind in ('automatic','restored') and settings['signin_enabled'] and clock >= settings['signin_time'])
-            do_draw = kind in ('draw', 'prewarm') or kind in ('automatic','restored') and settings['draw_enabled']
-            if do_signin and not observation['checked_today'] and not observation['completed'] and not observation['claimed']:
+            do_signin = kind == 'signin' or (kind in ('automatic', 'restored')
+                                             and settings['signin_enabled'] and clock >= settings['signin_time'])
+            # 2) 满足条件才提交；今日已打卡 / 已完成 / 售罄 / 次数 0 一律不提交
+            reason = _block_reason('signin', observation)
+            if do_signin and reason:
+                self._record(login_id, 'signin', message='未提交：' + reason)
+            elif do_signin and self._uncertain_signin_today(login_id, self.now()):
+                self._record(login_id, 'signin', message='上次打卡结果待核实，本次不重放')
+            elif do_signin:
                 try:
-                    client.signin(lambda: self._submission(login_id, 'signin', '打卡已提交，正在核实'))
+                    # 3) 提交前落 pending；4) 提交后回查官方确认
+                    result = client.clock_in(lambda: self._submission(login_id, 'signin', '打卡已提交，正在核实官方结果'))
                     observation = client.inspect(self.now())
                     self._observe(login_id, observation)
-                    self._record(login_id, 'signin', confirmed=observation['checked_today'],
-                                 message='今日已打卡' if observation['checked_today'] else '打卡结果待核实')
+                    if observation['checked_today']:
+                        self._record(login_id, 'signin', confirmed=True, code=result['code'], message='今日已打卡')
+                    else:
+                        self._record(login_id, 'signin', submitted=True, uncertain=True, code=result['code'],
+                                     message='官方尚未确认今日打卡，结果待核实，未自动重放')
                 except SevenDayError as error:
                     failure_code = error.code
                     self._record(login_id, 'signin', message=str(error), code=error.code, uncertain=error.uncertain)
-            if do_draw and observation['chances'] > 0:
-                scheduler = self
-                class PreparedDraw:
-                    ready = True
-                    result = {'draw_state': 'ready', 'draw_message': '等待每日夺宝'}
-                    start_monotonic = time.monotonic()
-                    end_monotonic = start_monotonic + 30
-                    def local_time(self):
-                        return scheduler.now().isoformat()
-                    def send(self, before_submit):
-                        scheduler._available()
-                        try:
-                            result = client.draw(before_submit)
-                        except SevenDayError as error:
-                            retry = not error.uncertain and bool(re.search('未开始|尚未开始|稍后|繁忙|火爆', str(error)))
-                            return {'state': 'uncertain' if error.uncertain else 'retryable' if retry else 'failed',
-                                    'message': str(error), 'code': error.code}
-                        prize = DRAW_PRIZES.get(str(result.get('skuCode')), str(result.get('skuName') or '已完成夺宝，请查看我的奖品'))
-                        self.result = {'draw_state': 'already_claimed', 'draw_message': prize, 'draw_prize': prize}
-                        return {'state': 'success', 'message': prize}
-                    def reconcile(self):
-                        current = client.inspect(scheduler.now())
-                        scheduler._observe(login_id, current)
-                        self.result = {'draw_state': 'already_claimed' if current['chances'] == 0 else 'ready',
-                                       'draw_message': current['draw_prize'] or '今日机会已用完'}
-                        return self.result
-                prepared = PreparedDraw()
-                result = run_flash_burst(prepared, {**settings, 'burst_workers': 1},
-                    lambda: self._submission(login_id, 'draw', '夺宝已提交，正在接收结果'),
-                    self.quit.is_set, followup_seconds=None, result_key='draw')
-                self._record(login_id, 'draw', **result, confirmed=result['state'] == 'success')
-                if any(item.get('code') == 'INELIGIBLE' for item in result['attempts']):
-                    failure_code = 'INELIGIBLE'
-                observation = client.inspect(self.now())
-                observation['draw_prize'] = prepared.result.get('draw_prize') or observation['draw_prize']
-                self._observe(login_id, observation)
-            failed = (do_signin and not (observation['checked_today'] or observation['completed'] or observation['claimed'])
-                      or do_draw and observation['chances'] > 0)
-            if kind == 'refresh':
-                self._record(login_id, 'refresh', message='已更新官方打卡和夺宝进度')
-            if not self.data['campaign'].get('sold_out') and observation['completed'] and not observation['claimed']:
-                self._record(login_id, 'claim', message='连续7天已完成，请填写短信验证码领取5元红包')
+            failed = do_signin and not (observation['checked_today'] or observation['completed']
+                                       or observation['sold_out'])
         except SevenDayError as error:
             failed, failure_code = True, error.code
             self._record(login_id, 'check', message=str(error), code=getattr(error, 'code', 'STORAGE_ERROR'),
@@ -484,85 +431,30 @@ class SevenDayScheduler:
                             updated = deepcopy(self.data)
                             attempt = updated['attempts'].get(login_id, {}).get(attempt_day)
                             if attempt is not None:
-                                attempt.update(state='ineligible' if failed and failure_code == 'INELIGIBLE' else 'failed' if failed else 'success',
+                                attempt.update(state='ineligible' if failed and failure_code == 'INELIGIBLE'
+                                               else 'failed' if failed else 'success',
                                                finished_at=self.now().isoformat())
                                 if not failed and attempt.get('failed_attempts', 0) > 0:
                                     attempt['failed_attempts'] -= 1
                                 self._commit(updated)
                     finally:
                         self.running.discard(login_id)
-                        self.due[login_id] = self.now()+timedelta(minutes=self.data['settings']['retry_interval_minutes'])
+                        self.due[login_id] = self.now() + timedelta(minutes=self.data['settings']['retry_interval_minutes'])
                 self.wake.set()
 
     def send_sms(self, login_id):
-        self._available(reward=True)
-        self._account(login_id)
-        with self.lock:
-            self._expire_pending()
-            if login_id in self.running:
-                raise SevenDayError('该账号正在执行，请稍候', 'ACCOUNT_BUSY', 409)
-            self.running.add(login_id)
-            pending = self.pending.pop(login_id, None)
-        client = pending['client'] if pending else self.client_factory(lambda: self.credentials(login_id))
-        try:
-            if not pending:
-                client.connect()
-            observation = client.inspect(self.now())
-            self._observe(login_id, observation)
-            if not observation['completed'] or observation['claimed']:
-                raise SevenDayError('请完成连续7天打卡；已领过的红包无需重复领取', 'REWARD_NOT_READY', 409)
-            client.send_reward_sms()
-            with self.lock:
-                self.pending[login_id] = {'client': client, 'expires': time.monotonic()+300}
-            return {'message': '领奖验证码已发送，请填写本次收到的验证码'}
-        finally:
-            with self.lock:
-                self.running.discard(login_id)
-                retained = login_id in self.pending
-            if not retained:
-                client.close()
+        raise SevenDayError('本期节点红包在打卡时自动下发到「我的卡券」，无需短信领取', 'NOT_APPLICABLE', 409)
 
     def claim(self, login_id, code):
-        if not isinstance(code, str) or not re.fullmatch(r'\d{6}', code):
-            raise SevenDayError('请输入6位短信验证码', 'INVALID_CODE', 400)
-        self._available(reward=True)
-        with self.lock:
-            self._expire_pending()
-            if login_id in self.running:
-                raise SevenDayError('该账号正在执行，请稍候', 'ACCOUNT_BUSY', 409)
-            pending = self.pending.get(login_id)
-            if pending is None:
-                raise SevenDayError('请重新获取本次领奖验证码', 'SMS_EXPIRED', 409)
-            self.running.add(login_id)
-        client = pending['client']
-        try:
-            client.claim(code, lambda: self._submission(login_id, 'claim', '领奖已提交，正在接收结果'))
-            self._record(login_id, 'claim', confirmed=True, message='已受理，5元话费券将在24小时内到账')
-            with self.lock:
-                updated = deepcopy(self.data)
-                updated['observations'][login_id]['claimed'] = True
-                self._commit(updated)
-                self.pending.pop(login_id, None)
-            return {'message': '领取成功，5元话费券将在24小时内到账'}
-        except SevenDayError as error:
-            if error.uncertain:
-                self._record(login_id, 'claim', uncertain=True, message='领奖结果待核实，请刷新查询后再操作')
-                with self.lock:
-                    self.pending.pop(login_id, None)
-            raise
-        finally:
-            with self.lock:
-                self.running.discard(login_id)
-                retained = login_id in self.pending
-            if not retained:
-                client.close()
+        raise SevenDayError('本期节点红包在打卡时自动下发到「我的卡券」，无需短信领取', 'NOT_APPLICABLE', 409)
 
     def tick(self):
         now = self.now()
-        if self.metadata()['ended'] or accounts_load_error(self.accounts):
+        if accounts_load_error(self.accounts):
             return
+        # 本地持久 campaign 可能仍是上一期：先按官方 CDN 刷新时间闸门，再判断本期是否已结束。
         if time.monotonic() >= self.config_due:
-            self.config_due = time.monotonic()+300
+            self.config_due = time.monotonic() + 300
             try:
                 config = self.config_loader()
                 with self.lock:
@@ -577,7 +469,7 @@ class SevenDayScheduler:
         accounts = self.accounts()
         known = {a['id'] for a in accounts}
         with self.lock:
-            stale = set(self.data['observations'])-known
+            stale = set(self.data['observations']) - known
         for login_id in stale:
             with self.lock:
                 if not self.busy_login(login_id):
@@ -590,30 +482,23 @@ class SevenDayScheduler:
             with self.lock:
                 restored = login_id in self.restored
                 self.restored.discard(login_id)
-                ineligible = (self.data['attempts'].get(login_id, {}).get(now.date().isoformat(), {}).get('state') == 'ineligible'
-                    or self.data['records'].get(login_id, {}).get(now.date().isoformat(), {}).get('check', {}).get('code') == 'INELIGIBLE')
-            if restored and not ineligible:
+            if restored and not self._done_today(login_id, now):
                 self.run(login_id, 'restored')
                 continue
             retry_due = self._retry_due(login_id, now)
             if retry_due and now < retry_due:
                 continue
-            revision = account.get('credential_revision')
-            midnight = (now+timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-            if settings['draw_enabled'] and 0 < (midnight-now).total_seconds() <= 30 and self.prepared.get(login_id) != midnight.date():
-                self.prepared[login_id] = midnight.date()
-                self.run(login_id, 'prewarm', target=midnight)
-                continue
             if now < self.due.get(login_id, now):
                 continue
-            self.revisions[login_id] = revision
+            self.revisions[login_id] = account.get('credential_revision')
             observation = self.data['observations'].get(login_id, {})
             today = observation.get('date') == now.date().isoformat()
-            signin_due = (settings['signin_enabled'] and not self.data['campaign'].get('sold_out')
-                          and now.strftime('%H:%M') >= settings['signin_time'] and not observation.get('claimed')
-                          and not observation.get('completed') and not (today and observation.get('checked_today')))
-            draw_due = settings['draw_enabled'] and not (today and observation.get('chances') == 0)
-            if signin_due or draw_due:
+            signin_due = (settings['signin_enabled']
+                          and now.strftime('%H:%M') >= settings['signin_time']
+                          and not (today and (observation.get('checked_today') or observation.get('completed')
+                                              or observation.get('sold_out')))
+                          and not self._uncertain_signin_today(login_id, now))
+            if signin_due:
                 self.run(login_id, 'automatic')
 
     def _idle_interval(self):
@@ -626,21 +511,23 @@ class SevenDayScheduler:
             start = datetime.fromisoformat(campaign['start_at'])
             end = datetime.fromisoformat(campaign['end_at'])
             if now >= end:
-                return 0.0
+                # 已结束：不再提交任何写请求，只按配置刷新周期复查官方是否进入下一期。
+                return 300.0
+            settings = self.data['settings']
+            midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+            # 跨日与打卡时间点临近时保持唤醒：活动开始前也要按官方进度补做核对。
+            if 0 <= (midnight - now).total_seconds() <= 60:
+                return 0.5
+            if settings['signin_enabled']:
+                hour, minute = map(int, settings['signin_time'].split(':'))
+                signin_at = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+                if 0 < (signin_at - now).total_seconds() <= 45:
+                    return 0.5
             if now < start:
                 delta = (start - now).total_seconds()
                 return 0.5 if delta <= 45 else min(delta, 5.0)
             if self.restored:
                 return 0.5
-            settings = self.data['settings']
-            midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-            if settings['draw_enabled'] and 0 <= (midnight - now).total_seconds() <= 60:
-                return 0.5
-            if settings['signin_enabled'] and not campaign.get('sold_out'):
-                hour, minute = map(int, settings['signin_time'].split(':'))
-                signin_at = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-                if 0 < (signin_at - now).total_seconds() <= 45:
-                    return 0.5
             for account in accounts:
                 login_id = account['id']
                 if account['status'] != 'active' or login_id in self.running or login_id in self.pending:
@@ -665,10 +552,11 @@ class SevenDayScheduler:
         while not self.quit.is_set():
             self.wake.clear()
             try:
-                if self.metadata()['ended']:
+                # 本地持久 campaign 可能仍是上一期：先按官方 CDN 刷新，再判断本期是否已结束。
+                self.tick()
+                if self.metadata()['ended'] and not self.warning:
                     self.quit.set()
                     break
-                self.tick()
             except (SevenDayError, LoginStorageError) as error:
                 self.warning = str(error)
             except Exception:

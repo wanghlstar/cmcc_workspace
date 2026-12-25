@@ -329,6 +329,54 @@ class CheckinScheduler:
         self.wake.set()
         return f'已安排 {accepted} 个账号签到；今日已完成或正在执行的账号不会重复提交'
 
+    def claim_awards(self, ids):
+        """手动领取累计签到阶梯奖励（今天已签到的号也可能有没领的档位）。"""
+        accounts = {a['id']: a for a in self.accounts()}
+        if not isinstance(ids, list) or not ids or any(not isinstance(i, str) or i not in accounts for i in ids):
+            raise CheckinTaskError('请选择共享账号池中的账号。')
+        if any(accounts[i]['status'] != 'active' for i in ids):
+            raise CheckinTaskError('所选账号需要校验或重新登录。', 409)
+        accepted = 0
+        for login_id in dict.fromkeys(ids):
+            self.executor.submit(self._perform_awards, login_id,
+                                 self.account_locks.setdefault(login_id, RLock()))
+            accepted += 1
+        self.wake.set()
+        return f'已安排 {accepted} 个账号领取累计签到奖励'
+
+    def _perform_awards(self, login_id, account_lock):
+        with account_lock:
+            error, results = None, []
+            try:
+                client = self.client_factory(lambda: self.credentials(login_id))
+                results = client.claim_awards()
+            except (CheckinError, LoginStorageError) as exc:
+                error = exc
+            with self.lock:
+                updated = deepcopy(self.data)
+                moment = self.now()
+                key = f'{login_id}:award:{moment:%Y%m%d}'
+                if error is not None:
+                    record = {'time': moment.isoformat(), 'state': 'failed', 'submitted': True,
+                              'message': str(error), 'code': getattr(error, 'code', ''), 'results': []}
+                else:
+                    claimed = [item for item in results if item['state'] == 'claimed']
+                    pending = [item for item in results if item['state'] != 'claimed']
+                    if not results:
+                        state, message = 'skipped', '当前没有可领取的累计签到奖励'
+                    elif pending:
+                        state = 'partial'
+                        message = (f'领取 {len(claimed)} 项成功，{len(pending)} 项未完成：'
+                                   + '、'.join(f'第{item["num"]}天' for item in pending))
+                    else:
+                        state = 'claimed'
+                        message = '已领取累计签到奖励 ' + '、'.join(f'第{item["num"]}天' for item in claimed)
+                    record = {'time': moment.isoformat(), 'state': state, 'submitted': bool(results),
+                              'message': message, 'code': '', 'results': results}
+                updated['daily'][key] = record
+                self._commit(updated)
+        self.wake.set()
+
     def _enqueue(self, login_id, kind, *, scheduled_at=None, retry=False, revision=0,
                  start_monotonic=None, calibration=None):
         now = self.now()
@@ -431,6 +479,12 @@ class CheckinScheduler:
                                   scheduled_at=task['round_scheduled_at'], flash_kind=result.get('flash_kind', ''),
                                   calibration=deepcopy(calibration))
                     result['flash_message'] = message
+                if kind == 'signin' and result.get('awards'):
+                    record['awards'] = result['awards']
+                    claimed = [item for item in result['awards'] if item.get('state') == 'claimed']
+                    if claimed:
+                        record['message'] = message + '；另领取累计奖励 ' + '、'.join(
+                            f"第{item['num']}天" for item in claimed)
                 updated['daily'][key] = record
                 task.update(state=state, message=message)
                 if kind == 'signin' and task['enabled'] and state in ('failed', 'login_required', 'interrupted'):

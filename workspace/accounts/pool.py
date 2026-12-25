@@ -35,19 +35,22 @@ class SavedLogin:
     app_context: dict = field(default_factory=dict, repr=False)
     credential_revision: int = 1
 
-    def public(self):
+    def public(self, *, include_phone=False):
         device = self.app_context.get('device') or {}
         model = ' · '.join(part for part in (
             device.get('sn'),
             'Android ' + str(device['sv']) if device.get('sv') else '',
             'APP ' + str(device['cv']) if device.get('cv') else '') if part)
-        return {'id': self.id, 'name': self.name, 'phone_masked': self.phone[:3] + '****' + self.phone[-4:],
+        view = {'id': self.id, 'name': self.name, 'phone_masked': self.phone[:3] + '****' + self.phone[-4:],
                 'logged_in': self.status != 'login_required', 'created_at': self.created_at,
                 'status': self.status, 'checked_at': self.checked_at, 'message': self.message,
                 'credential_revision': self.credential_revision,
                 # 只暴露机型/系统版本这类非唯一指纹，方便对账号挂在哪台设备上
                 'device': (('真机档案 · ' if device.get('source') == 'import' else '本机新建设备 · ') + model)
                           if model else ''}
+        if include_phone:
+            view['phone'] = self.phone
+        return view
 
 
 class UnifiedLogins:
@@ -195,9 +198,9 @@ class UnifiedLogins:
             self.pending.pop(phone, None)
             self.save()
 
-    def public(self):
+    def public(self, *, include_phone=False):
         with self.lock:
-            return [r.public() for r in self.records.values()]
+            return [r.public(include_phone=include_phone) for r in self.records.values()]
 
 
 class SessionMaintenance:

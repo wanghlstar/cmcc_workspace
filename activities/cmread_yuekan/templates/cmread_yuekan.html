@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>咪咕悦看随行 · 本地工具台</title><link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/static/portal.css"><link rel="stylesheet" href="/static/workspace.css">
+  <link rel="stylesheet" href="/static/mobile.css?v=mobile-1">
+  <link rel="stylesheet" href="/activities/cmread-yuekan/static/cmread-yuekan.css">
+  <script src="/static/workspace.js" defer></script><script src="/static/mobile.js?v=mobile-1" defer></script>
+  <script src="/activities/cmread-yuekan/static/cmread-yuekan.js" defer></script>
+  {% include 'theme_head.html' %}
+</head>
+<body class="workspace-app" data-workspace="cmread-yuekan">
+<main class="portal-shell cy-shell">
+  <section class="cy-heading">
+    <div>
+      <p class="cy-kicker">中国移动活动 · 咪咕阅读</p>
+      <h1>咪咕悦看随行</h1>
+      <p class="cy-note">纯协议只读查询官方奖品、库存与剩余次数；领取需你确认后提交一次，结果不确定时保留待核实记录，不会重复提交。</p>
+    </div>
+    <div class="cy-actions"><button id="cy-refresh" class="secondary" type="button">刷新本地状态</button></div>
+  </section>
+  <p id="cy-warning" class="cy-warning" role="status" hidden></p>
+  <p id="cy-feedback" class="cy-feedback" role="status" hidden></p>
+
+  <section class="cy-panel" aria-label="活动与奖品">
+    <h2>活动与奖品（官方只读数据）</h2>
+    <p class="cy-hint">奖品、库存、剩余次数与规则文案均来自官方接口；点击「查询官方状态」后更新。</p>
+    <div id="cy-plugins" class="cy-plugins"><p class="cy-empty">正在读取本地记录…</p></div>
+  </section>
+
+  <section class="cy-panel" aria-label="账号状态">
+    <h2>账号状态</h2>
+    <div class="cy-table-wrap">
+      <table class="cy-table" aria-label="账号领取状态">
+        <thead><tr>
+          <th scope="col">共享账号</th><th scope="col">活动</th><th scope="col">官方剩余次数</th>
+          <th scope="col">本周期</th><th scope="col">待核实</th><th scope="col">操作</th>
+        </tr></thead>
+        <tbody id="cy-accounts"><tr><td class="cy-empty" colspan="6">正在读取各账号状态…</td></tr></tbody>
+      </table>
+    </div>
+    <div id="cy-confirm" class="cy-confirm" hidden>
+      <p id="cy-confirm-text"></p>
+      <button id="cy-confirm-yes" class="primary" type="button">确认提交一次</button>
+      <button id="cy-confirm-no" class="secondary" type="button">取消</button>
+    </div>
+  </section>
+
+  <section class="cy-panel" aria-label="待核实">
+    <h2>未核实 / 待核实记录</h2>
+    <p class="cy-hint">领取请求已发出但官方次数尚未变化的记录会留在这里；请先「查询官方状态」核对，系统不会自动重试。</p>
+    <ul id="cy-pending" class="cy-pending"><li class="cy-empty">暂无待核实记录。</li></ul>
+  </section>
+
+  <section class="cy-panel" aria-label="官方规则">
+    <h2>官方规则文案</h2>
+    <ul id="cy-rules" class="cy-rules"></ul>
+    <p id="cy-manual" class="cy-manual" hidden></p>
+  </section>
+
+  <section class="cy-panel" aria-label="自动任务">
+    <h2>每日自动任务（默认关闭）</h2>
+    <label class="cy-switch"><input id="cy-auto" type="checkbox"> 到点后为每个有效账号补做当天尚未完成的领取</label>
+    <label class="cy-time">开始时间 <input id="cy-time" type="time" value="09:05"></label>
+    <button id="cy-save" class="secondary" type="button">保存设置</button>
+    <p class="cy-hint">自动任务每个周期最多提交一次；结果不确定时保留待核实，不会重放。开启前请先查询官方状态。</p>
+  </section>
+
+  <footer class="cy-footer"><span id="cy-sync">北京时间</span><span>领取会消耗官方次数；需人工短信验证时本工具不会发送验证码</span></footer>
+</main>
+</body>
+</html>

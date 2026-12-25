@@ -6,6 +6,7 @@ import json
 import re
 import secrets
 import time
+from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 from uuid import uuid4
 
@@ -26,6 +27,19 @@ COC_SCOPE = 'seven-day'
 APP_SESSION_REJECTION_CODES = {'400007', '400009', '410000', '420000'}
 
 PUBLIC_KEY = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0a66eNBd/ioaGnEM2AV+ctQX8VYt6dszzI8zOv26Kc1A7ex/cu/txmbB6WrU5ARoTeS0gk3KS21e/xP1BR1FUqL/+YJ4v8gpFY21/2gWuEPVBoHEd34FMpDRuiQkpmrvuuRF+QJQIg5ASEBpwz4n15ltl7Fd4E+NLp/JRJxzNR55ZeVLLFaucWYe8FIvX5BKx8i+sJWZYDoxTbjrBTy2CZDZObT+PxhOBXsCkolsG8Ux+tIAoU+UAVSQ0qT62z/sHPVPngHAqmLP/sF3IM6Mrub7BqhwJe3rvddqrw+Q2Jg8upZ/oUlZvXtQZCxJXtg0eJVdKTmnE6hD+/M99ukEoQIDAQAB'
+
+# The official Wheel frame carries a fixed 48-key environment record (verified key by key
+# against a frame decrypted from this period's official wheel on 2026-12-24). collect_mobile()
+# only supplies 34 of them and environment() adds the page/storage/cookie keys, which still
+# leaves canvas_fingerprint, hardware_concurrency and webgl missing. Values come from the
+# production-proven mobile capture activities/net_age_profile.json (Android aarch64,
+# Adreno 740, wasm_ver 0.0.3), so the record stays coherent with the mobile user agent.
+_MOBILE_PROFILE = json.loads(Path(__file__).with_name('net_age_profile.json').read_text(encoding='utf-8'))
+BROWSER_ENVIRONMENT_KEYS = {
+    'canvas_fingerprint': _MOBILE_PROFILE['canvas_fingerprint'],
+    'hardware_concurrency': _MOBILE_PROFILE['hardware_concurrency'],
+    'webgl': _MOBILE_PROFILE['webgl'],
+}
 
 class CocError(Exception):
     def __init__(self, message, code='COC_ERROR', status=502, *, uncertain=False, internal_message=''):
@@ -290,15 +304,19 @@ class CocClient:
                 break
         user_agent = self.client.headers['User-Agent']
         collected = collect() if profile == 'truthful' else collect_mobile(user_agent)
-        return {**collected, 'wasm_ver': '0.0.3',
+        environment = {**collected, 'wasm_ver': '0.0.3',
                 'page_url': self.entry, 'hostname': 'dev.coc.10086.cn',
                 'protocol': 'https:', 'port': '', 'referer': self.entry, 'events': '',
                 'user_agent': user_agent, 'language': 'zh-CN', 'languages': ['zh-CN'],
                 'on_line': True, 'cookie_enabled': True, 'main_script': '',
                 'collection_time': int(time.time()*1000),
                 'local_storage': local_storage, 'session_storage':session_storage, 'cookie': visible_cookies,
-                'tls_fingerprint': {'has_subtle_crypto': False, 'is_secure_context': True,
+                'tls_fingerprint': {'has_subtle_crypto': profile != 'truthful', 'is_secure_context': True,
                                     'protocol': 'https:', 'user_agent_contains_ssl': 'ssl' in user_agent.lower()}}
+        if profile != 'truthful':
+            for key, value in BROWSER_ENVIRONMENT_KEYS.items():
+                environment.setdefault(key, value)
+        return environment
 
     def wheel_request(self, payload, environment_profile='mobile', sdk_encrypt=None):
         from .coc_wheel import encrypt, SevenDayCryptoError

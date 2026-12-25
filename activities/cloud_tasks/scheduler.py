@@ -32,6 +32,7 @@ SETTINGS = {
     'enable_task_620': False,
 }
 LOGIN_RETRY_CODES = frozenset({'APP_LOGIN_REQUIRED', 'CLOUD_LOGIN_REQUIRED'})
+LONG_PENDING_KEYS = frozenset({'task:118', 'task:607'})
 _HHMMSS_RE = re.compile(r'^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$')
 
 
@@ -296,7 +297,8 @@ class CloudTasksScheduler:
         today = self.now().date().isoformat()
         with self.lock:
             entry = (self.data['pending'].get(login_id) or {}).get(action_key)
-            return isinstance(entry, dict) and entry.get('date') == today
+            return isinstance(entry, dict) and (
+                action_key in LONG_PENDING_KEYS or entry.get('date') == today)
 
     # --- Persistent V8 Shumei device profile ---
 
@@ -353,7 +355,7 @@ class CloudTasksScheduler:
             if not isinstance(bucket, dict):
                 return
             for key in list(bucket.keys()):
-                if bucket[key].get('date') != today:
+                if key not in LONG_PENDING_KEYS and bucket[key].get('date') != today:
                     bucket.pop(key, None)
                     continue
                 if key == 'sign' and today_signed:
@@ -996,7 +998,7 @@ class CloudTasksScheduler:
                 failures = prev.get('failures', 0) + 1 if prev.get('date') == today else 1
                 daily_stop = (
                     error.status in {401, 403, 429}
-                    or error.code in {'ACCOUNT_MISMATCH', 'RATE_LIMITED'}
+                    or error.code in {'ACCOUNT_MISMATCH', 'RATE_LIMITED', 'CLOUD_ACCOUNT_MISSING'}
                     or any(text in str(error) for text in ('不符合', '不满足', '无资格', '频繁', '限流'))
                     or failures >= 3
                 )

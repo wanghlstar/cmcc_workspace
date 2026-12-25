@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>热线七日礼 · 本地工具台</title><link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/static/portal.css"><link rel="stylesheet" href="/static/workspace.css">
+  <link rel="stylesheet" href="/static/mobile.css?v=mobile-1">
+  <link rel="stylesheet" href="/activities/hotline-week/static/hotline-week.css">
+  <script src="/static/workspace.js" defer></script><script src="/static/mobile.js?v=mobile-1" defer></script>
+  <script src="/activities/hotline-week/static/hotline-week.js" defer></script>
+  {% include 'theme_head.html' %}
+</head>
+<body class="workspace-app" data-workspace="hotline-week">
+<main class="portal-shell hw-shell">
+  <section class="hw-heading">
+    <div>
+      <p class="hw-kicker">中国移动活动</p>
+      <h1>热线七日礼</h1>
+      <p id="hw-period" class="hw-period">正在读取活动时间…</p>
+      <p class="hw-note">每个号码每月一次；奖品为 7 张 0.39 元话费兑换券，第 0–6 天分批生效。</p>
+    </div>
+    <div class="hw-actions">
+      <button id="hw-refresh" class="secondary" type="button">刷新</button>
+      <button id="hw-claim-catpool" class="primary" type="button" disabled>领取猫池账号</button>
+    </div>
+  </section>
+  <p id="hw-warning" class="hw-warning" role="status" hidden></p>
+  <p id="hw-feedback" class="hw-feedback" role="status" hidden></p>
+  <section class="hw-panel" aria-label="热线七日礼账号情况">
+    <div class="hw-toolbar">
+      <div><h2>共享账号 <span id="hw-total">—</span></h2><p id="hw-summary">正在读取状态…</p></div>
+    </div>
+    <div class="hw-table-wrap">
+      <table class="hw-table" aria-label="账号领取状态">
+        <colgroup><col class="hw-col-account"><col class="hw-col-state"><col class="hw-col-claim"><col class="hw-col-receipt"><col class="hw-col-actions"></colgroup>
+        <thead><tr><th scope="col">共享账号</th><th scope="col">账号状态</th><th scope="col">本月领取</th><th scope="col">回执 / 查询</th><th scope="col">操作</th></tr></thead>
+        <tbody id="hw-accounts"><tr><td class="hw-empty" colspan="5">正在读取各账号状态…</td></tr></tbody>
+      </table>
+    </div>
+    <footer class="hw-footer"><span id="hw-sync">北京时间</span><span>领取结果不确定时不会重复提交</span></footer>
+  </section>
+  <details id="hw-rules" class="hw-rules" hidden><summary>活动规则</summary><p id="hw-rules-text"></p></details>
+</main>
+</body>
+</html>
+

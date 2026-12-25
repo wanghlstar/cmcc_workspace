@@ -38,10 +38,14 @@ STATES = {
     'WON': '本期已有获奖记录',
     'HAVE_NEW': '下期口令预告中',
     'NOT_HAVE_NEW': '当前尚未发布口令',
+    'HAVE_NEW_OUT_TIME': '下期口令未到发布时间',
     'NOT_WON': '当前红包已抢完',
     'NO_STOCK': '当前红包已抢完',
     'DAY_TIMES_LIMITED': '今日参与次数已达上限',
     'MONTH_TIMES_LIMITED': '本月机会已达上限',
+    # 官方 2026-12 起新增：非周二/周四的「猜口令日」不再发口令，queryLxWord 返回
+    # CAN_ADVANCE，并把下一个活动日的提前抢时间放在 data / msg 里（形如 "12月24日09:50:00"）。
+    'CAN_ADVANCE': '今日无口令（猜口令日），可先在灵犀参与猜口令',
 }
 TERMINAL_DAILY_CODES = frozenset({
     'WON',
@@ -50,7 +54,27 @@ TERMINAL_DAILY_CODES = frozenset({
     'DAY_TIMES_LIMITED',
     'MONTH_TIMES_LIMITED',
 })
-WAITING_CODES = frozenset({'HAVE_NEW', 'NOT_HAVE_NEW'})
+WAITING_CODES = frozenset({'HAVE_NEW', 'NOT_HAVE_NEW', 'HAVE_NEW_OUT_TIME', 'CAN_ADVANCE'})
+# 官方在等待态里把「下期发布时间」塞在 data / msg 里，可能是对象字段，也可能直接是
+# "12月15日10:00:00" 这样的字符串；这里统一收拢成候选文本。
+_RELEASE_KEYS = ('nextStartTime', 'nextTime', 'startTime', 'publishTime', 'releaseTime', 'outTime')
+
+
+def release_text(raw: dict) -> str:
+    """从官方等待态响应里取出「下期发布时间」的原始文本，取不到返回空串。"""
+    if not isinstance(raw, dict):
+        return ''
+    candidates = []
+    data = raw.get('data')
+    if isinstance(data, dict):
+        candidates.extend(data.get(key) for key in _RELEASE_KEYS)
+    elif isinstance(data, str):
+        candidates.append(data)
+    candidates.extend(raw.get(key) for key in ('msg', 'message'))
+    for value in candidates:
+        if isinstance(value, str) and value.strip():
+            return value.strip()[:120]
+    return ''
 
 
 @dataclass(frozen=True)
@@ -316,6 +340,12 @@ class KoulingClient:
         )
         code = result['code']
         data = result.get('data')
+        if not isinstance(data, dict):
+            data = {}
+        if code in WAITING_CODES:
+            hint = release_text(result)
+            if hint:
+                data = {**data, 'nextReleaseText': hint}
         if code in ('SUCCESS', 'WON'):
             word = data.get('lxWord') if isinstance(data, dict) else None
             if not isinstance(word, str) or not word.strip() or '\n' in word or '\r' in word:

@@ -1,0 +1,10 @@
+{
+  "format_version": 1,
+  "id": "hebao",
+  "version": "1.0.0",
+  "title": "和包活动",
+  "module": "activities.hebao.plugin",
+  "home": "/hebao",
+  "temporary": true,
+  "navigation": "main"
+}

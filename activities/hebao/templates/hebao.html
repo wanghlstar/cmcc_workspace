@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>和包活动</title>
+  <link rel="stylesheet" href="{{ url_for('hebao.static', filename='hebao.css') }}">
+</head>
+<body>
+<main class="hebao">
+  <h1>和包活动</h1>
+  <p class="note">{{ authorization_missing }} 和包是独立的凭据域，工具台内没有和包登录实现。</p>
+
+  <section id="banner" class="banner" hidden></section>
+
+  <section class="card">
+    <h2>活动</h2>
+    <ul id="activities" class="activities"></ul>
+  </section>
+
+  <section class="card">
+    <h2>账号与官方状态</h2>
+    <p class="hint">状态来自和包官方只读接口；未授权的账号不会发出任何请求。</p>
+    <div id="accounts" class="accounts"></div>
+  </section>
+
+  <section class="card">
+    <h2>一次性授权步骤（需要你手动完成）</h2>
+    <ol id="steps" class="steps"></ol>
+    <form id="auth-form" class="auth-form">
+      <label>账号
+        <select id="auth-account"></select>
+      </label>
+      <label>Cookie（浏览器 F12 → Network → 复制整段 Request Headers 的 Cookie）
+        <textarea id="auth-cookie" rows="3" autocomplete="off" spellcheck="false"></textarea>
+      </label>
+      <button type="submit">保存和包授权</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>操作</h2>
+    <p class="hint">提交类操作会先核对官方当天状态；结果不确定时不会自动重放。</p>
+    <div id="result" class="result"></div>
+  </section>
+</main>
+<script src="{{ url_for('hebao.static', filename='hebao.js') }}"></script>
+</body>
+</html>

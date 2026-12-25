@@ -75,6 +75,16 @@ BUILTIN_CLEANUP = {
         'storage_prefixes': (),
         'credential_scopes': ('cloud:activity', 'cloud:file', 'cloud:ai'),
     },
+    'guandan': {
+        'storage_keys': ('guandan',),
+        'storage_prefixes': (),
+        'credential_scopes': (),
+    },
+    'hotline-week': {
+        'storage_keys': ('hotline-week',),
+        'storage_prefixes': (),
+        'credential_scopes': (),
+    },
 }
 
 
@@ -133,6 +143,7 @@ class PlatformManager:
     def _is_builtin_protected(self, manifest):
         return (getattr(sys, 'frozen', False)
                 or (self.root_dir.parent / '.git').exists()
+                or (self.root_dir.parent / 'tests').is_dir()
                 or not os.access(self.root_dir, os.W_OK)
                 or (manifest.folder.exists() and not os.access(manifest.folder, os.W_OK)))
 

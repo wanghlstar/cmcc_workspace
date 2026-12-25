@@ -8,6 +8,7 @@ from copy import deepcopy
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 import hashlib
+import re
 from threading import RLock
 import time
 from urllib.parse import urljoin, urlsplit
@@ -44,6 +45,21 @@ QUERY_REDIRECTS = {
     '浏览话费余额': ('wx.10086.cn', '/cmcc-service/app-pages/main/balanceQuery'),
     '查询本月账单': ('wx.10086.cn', '/cmcc-service/app-pages/main/phoneBills'),
 }
+# 只读业务查询里「这一项做不了」的明确拒绝：官方业务级 retCode（如 213178
+# 「暂时无法提供您的套餐数据」）、单次响应格式异常、查不到余额。它们只影响
+# 当前子任务，记进 deferred 继续跑其余任务即可，不该让整号提前收工。
+# 限流与网络类不在此列：限流要整体退避，网络类要保留整号 5 分钟重试。
+TASK_SCOPED_QUERY_CODES = {
+    'BILLS_FORMAT', 'LEDGER_FORMAT', 'USAGE_FORMAT', 'SERVICES_FORMAT',
+    'BILLS_MONTH_MISMATCH', 'SERVICES_SCOPE_MISMATCH', 'BALANCE_QUERY_FAILED',
+}
+
+
+def query_error_is_task_scoped(code):
+    """只读查询错误是否只影响当前子任务（官方业务级拒绝 / 单次格式异常）。"""
+    text = str(code or '').strip()
+    return text in TASK_SCOPED_QUERY_CODES or text.isdigit()
+
 PAGE_TASKS = {
     '装宽带送12个月月卡': ('2', '3', 'wx.10086.cn', '/website/businessPlatform/home/broadband/broadbandBooking'),
     '抢至高9元充值券': ('8', '1', 'wx.10086.cn', '/qwhdhub/diy-client/1126037461'),
@@ -172,6 +188,29 @@ REDEMPTION_REJECTIONS = {
     '3': '该奖品今天已兑完。',
 }
 
+# Automatic redemption only targets phone credit coupons, from the largest face
+# value down. The 0.5 yuan tier and recharge bonus coupons are never redeemed.
+AUTO_REDEEM_FACES = (Decimal('5'), Decimal('2'), Decimal('1.5'), Decimal('1'))
+AUTO_REDEEM_EXCLUDED = ('加赠', '充值')
+AUTO_REDEEM_SETTINGS_KEY = 'checkin-bean-settings'
+DEFAULT_BEAN_SETTINGS = {'auto_redeem': False}
+
+
+def _auto_redeem_face(name):
+    """Return the face value an automatic redemption may target, or None."""
+    if not isinstance(name, str) or '话费券' not in name:
+        return None
+    if any(word in name for word in AUTO_REDEEM_EXCLUDED):
+        return None
+    match = re.search(r'(\d+(?:\.\d+)?)\s*元', name)
+    if not match:
+        return None
+    try:
+        face = Decimal(match.group(1))
+    except InvalidOperation:
+        return None
+    return face if face in AUTO_REDEEM_FACES else None
+
 
 def _amount(value):
     try:
@@ -276,6 +315,15 @@ class CheckinBeans:
         self.running = set()
         self.updating_logins = set()
         self.login_maintenance = None
+        self._settings = {}
+        if storage and not self.load_error:
+            try:
+                loaded_settings = storage.load_activity_data(AUTO_REDEEM_SETTINGS_KEY)
+            except LoginStorageError as error:
+                self.load_error = str(error)
+            else:
+                if isinstance(loaded_settings, dict):
+                    self._settings = loaded_settings
         self.executor, self._owns_executor = bind_regular_executor(
             executor, max_workers=2, thread_name_prefix='checkin-beans',
         )
@@ -446,7 +494,34 @@ class CheckinBeans:
 
     def task_status(self):
         with self.lock:
-            return {'records': deepcopy(self.data), 'running': sorted(self.running), 'accounts': self.scheduler.accounts()}
+            return {'records': deepcopy(self.data), 'running': sorted(self.running),
+                    'accounts': self.scheduler.accounts(), 'settings': self.settings()}
+
+    def settings(self):
+        with self.lock:
+            return {**DEFAULT_BEAN_SETTINGS, **self._settings}
+
+    def update_settings(self, payload):
+        if not isinstance(payload, dict):
+            raise CheckinError('请提供有效的设置内容。', 'INVALID_SETTINGS', 400)
+        if set(payload) - set(DEFAULT_BEAN_SETTINGS):
+            raise CheckinError('包含未知的设置项。', 'INVALID_SETTINGS', 400)
+        updates = {}
+        for key in DEFAULT_BEAN_SETTINGS:
+            if key not in payload:
+                continue
+            if not isinstance(payload[key], bool):
+                raise CheckinError('设置项必须为布尔值。', 'INVALID_SETTINGS', 400)
+            updates[key] = payload[key]
+        with self.lock:
+            merged = {**self._settings, **updates}
+            if self.storage and not self.load_error:
+                try:
+                    self.storage.save_activity_data(AUTO_REDEEM_SETTINGS_KEY, merged)
+                except LoginStorageError as error:
+                    raise CheckinError(str(error), 'STORAGE_ERROR', 500) from error
+            self._settings = merged
+            return {**DEFAULT_BEAN_SETTINGS, **merged}
 
     def _record(self, login_id, **values):
         with self.lock:
@@ -612,6 +687,60 @@ class CheckinBeans:
             raise CheckinError('官方尚未确认任务完成，请先查询结果。', 'RESULT_UNCERTAIN', 409, uncertain=True)
         return task['state']
 
+    def _auto_redeem(self, login_id, client, session, snapshot, state):
+        """Redeem the largest affordable phone credit coupon, then the next tier.
+
+        Every submission persists its intent first, so an unknown result is never
+        replayed. A definitive rejection clears the marker and moves to the next
+        tier; an unknown result keeps the marker and stops the whole run.
+        """
+        redeemed, skipped = [], set()
+        month = state['server_time'][:7]
+        for _ in range(len(AUTO_REDEEM_FACES)):
+            if state['pending']:
+                break
+            candidates = [row for row in state['prizes'] if row['id'] not in skipped
+                          and row['state'] == 'available' and _auto_redeem_face(row['name']) is not None]
+            if not candidates:
+                break
+            target = max(candidates, key=lambda row: _auto_redeem_face(row['name']))
+            item_id, cost, name = target['id'], target['cost'], target['name']
+            skipped.add(item_id)
+            body = {'prizeId': item_id}
+            stock = _data(client._post(session, STOCK, body), stage='兑换库存核对')
+            if not stock or int(stock['stock']) <= STOCK_FLOOR:
+                continue  # This tier is gone for today; try the next one.
+            pending = {'kind': 'redeem', 'id': item_id, 'month': month}
+            try:
+                response = client._post(session, EXCHANGE, body, snapshot=snapshot,
+                                        before_submit=lambda p=pending: self._save(login_id, p))
+            except CheckinError as error:
+                if not error.uncertain and self.pending.get(login_id):
+                    self._save(login_id, {})
+                raise
+            if response.get('code') != 'SUCCESS':
+                reason = (REDEMPTION_REJECTIONS.get(str(response.get('data')))
+                          if response.get('code') == 'FAILED' else None)
+                if reason:
+                    self._save(login_id, {})
+                    if str(response.get('data')) == '1':
+                        # The account is not eligible at all; no tier will work.
+                        raise CheckinError(reason, 'REDEEM_REJECTED', 409)
+                    continue  # This tier is gone for today; try the next one.
+                raise CheckinError('官方未确认自动兑换结果，请刷新查询。',
+                                   str(response.get('status') or response.get('code') or 'RESULT_UNCERTAIN'),
+                                   409, uncertain=True)
+            state = self._state(login_id, client, session)
+            row = next((item for item in state['prizes'] if item['id'] == item_id), None)
+            if row is None or row['state'] != 'redeemed':
+                # Official is still processing: stop here so the balance cannot
+                # be spent twice before the deduction is visible.
+                self._save(login_id, pending)
+                raise CheckinError('自动兑换已提交，结果待官方确认，请刷新核对。',
+                                   'RESULT_UNCERTAIN', 409, uncertain=True)
+            redeemed.append({'id': item_id, 'name': name, 'cost': cost, 'state': row['state']})
+        return redeemed
+
     def _perform_tasks(self, login_id):
         now = self.scheduler.now()
         today = now.date().isoformat()
@@ -671,15 +800,17 @@ class CheckinBeans:
                             pending = self.pending.get(login_id,{})
                             if pending.get('kind')=='finish' and pending.get('id')==task_id:
                                 self._save(login_id,{})
-                        if (error.code not in {'VIDEO_CONTENT_UNAVAILABLE', 'PLAYBACK_UNAVAILABLE', 'VIDEO_LOGIN_REQUIRED',
-                                               'CLOUD_AUTH_REQUIRED', 'CLOUD_LOGIN_REQUIRED',
-                                               'MIGU_LOGIN_REQUIRED',
-                                               'BAIDU_MAP_LOGIN_REQUIRED', 'BAIDU_MAP_QUERY_REJECTED',
-                                               'TAOBAO_LOGIN_REQUIRED',
-                                               'APP_LOGIN_REQUIRED', 'BILLS_LOGIN_REQUIRED', 'USAGE_LOGIN_REQUIRED',
-                                               'SERVICES_LOGIN_REQUIRED',
-                                               'TASK_CHANGED', 'TASK_PAGE_CHANGED'}
-                                or error.uncertain or self.pending.get(login_id)):
+                        tolerated = (error.code in {'VIDEO_CONTENT_UNAVAILABLE', 'PLAYBACK_UNAVAILABLE',
+                                                    'VIDEO_LOGIN_REQUIRED',
+                                                    'CLOUD_AUTH_REQUIRED', 'CLOUD_LOGIN_REQUIRED',
+                                                    'MIGU_LOGIN_REQUIRED',
+                                                    'BAIDU_MAP_LOGIN_REQUIRED', 'BAIDU_MAP_QUERY_REJECTED',
+                                                    'TAOBAO_LOGIN_REQUIRED',
+                                                    'APP_LOGIN_REQUIRED', 'BILLS_LOGIN_REQUIRED',
+                                                    'USAGE_LOGIN_REQUIRED', 'SERVICES_LOGIN_REQUIRED',
+                                                    'TASK_CHANGED', 'TASK_PAGE_CHANGED'}
+                                     or getattr(error, 'task_scoped', False))
+                        if not tolerated or error.uncertain or self.pending.get(login_id):
                             raise
                         deferred[task_id] = {'code':error.code, 'message':str(error)}
                 self._record(login_id, deferred_tasks=deferred)
@@ -689,8 +820,27 @@ class CheckinBeans:
                     if row is None or row['state'] != 'claimed':
                         self._save(login_id, {'kind': 'claim', 'id': cid, 'month': month_stamp, 'date': day_stamp})
                         raise CheckinError('领豆结果待官方确认，请刷新核对。', 'RESULT_UNCERTAIN', 409, uncertain=True)
+                if self.settings().get('auto_redeem'):
+                    try:
+                        auto = {'at': self.scheduler.now().isoformat(), 'code': '', 'error': '',
+                                'redeemed': self._auto_redeem(login_id, client, session, snapshot, state)}
+                    except CheckinError as error:
+                        # Never let a redemption problem hide the task result. The
+                        # durable marker still blocks any replay until it is cleared.
+                        auto = {'at': self.scheduler.now().isoformat(), 'code': getattr(error, 'code', ''),
+                                'error': str(error), 'redeemed': []}
+                    self._record(login_id, auto_redeem=auto)
+                    if auto['redeemed']:
+                        state = self._state(login_id, client, session)
+                summary = ''
+                if self.settings().get('auto_redeem'):
+                    auto = self.data.get(login_id, {}).get('auto_redeem', {})
+                    summary = ('；自动兑换失败：' + auto['error']) if auto.get('error') else (
+                        '；已自动兑换 ' + '、'.join(item['name'] for item in auto.get('redeemed', []))
+                        if auto.get('redeemed') else '；余额未达到自动兑换档位')
                 self._record(login_id, state='partial' if deferred else 'completed',
-                             message=f'本次已执行可做任务，{len(deferred)} 项仍待处理' if deferred else '本次可执行任务已核对完成',
+                             message=(f'本次已执行可做任务，{len(deferred)} 项仍待处理' if deferred
+                                      else '本次可执行任务已核对完成') + summary,
                              before=initial_balance, balance=state['balance'], tasks=state['tasks'],
                              checked_at=self.scheduler.now().isoformat())
         except (CheckinError, LoginStorageError) as error:

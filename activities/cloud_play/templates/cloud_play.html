@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>移动云盘·趣玩AI与会员宠爱礼 · 本地工具台</title><link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/static/portal.css"><link rel="stylesheet" href="/static/workspace.css">
+  <link rel="stylesheet" href="/static/mobile.css?v=mobile-1">
+  <link rel="stylesheet" href="/activities/cloud-play/static/cloud-play.css">
+  <script src="/static/workspace.js" defer></script><script src="/static/mobile.js?v=mobile-1" defer></script>
+  <script src="/activities/cloud-play/static/cloud-play.js" defer></script>
+  {% include 'theme_head.html' %}
+</head>
+<body class="workspace-app" data-workspace="cloud-play">
+<main class="portal-shell cp-shell">
+  <section class="cp-heading">
+    <div>
+      <p class="cp-kicker">中国移动 · 移动云盘</p>
+      <h1>趣玩AI 与 会员宠爱礼</h1>
+      <p class="cp-note">本页在本地完成「查询 → 选择 → 确认 → 提交 → 结果核对」。状态一律以官方查询接口为准；
+        结果不确定的提交不会自动重放，需你到官方页面核对后手动解除。</p>
+      <p class="cp-note">官方入口仅作参考：<a id="cp-official" href="#" target="_blank" rel="noopener noreferrer">移动云盘活动页</a></p>
+      <p class="cp-note">会员宠爱礼官方活动页：<a id="cp-gift-entry" href="#" target="_blank" rel="noopener noreferrer">会员宠爱礼（mCloudDay）</a></p>
+      <p id="cp-sms-note" class="cp-note" hidden></p>
+    </div>
+    <div class="cp-actions">
+      <button id="cp-refresh" class="secondary" type="button">刷新本地记录</button>
+    </div>
+  </section>
+
+  <p id="cp-warning" class="cp-warning" role="status" hidden></p>
+  <p id="cp-feedback" class="cp-feedback" role="status" hidden></p>
+
+  <section class="cp-panel" aria-label="账号与查询">
+    <h2>1. 选择账号并查询官方状态</h2>
+    <div class="cp-controls">
+      <label>共享账号
+        <select id="cp-account"></select>
+      </label>
+      <label>查询对象
+        <select id="cp-target">
+          <option value="mcloudday">会员宠爱礼 mCloudDay</option>
+          <option value="funai">趣玩AI</option>
+        </select>
+      </label>
+      <button id="cp-query" class="primary" type="button">只读查询官方状态</button>
+    </div>
+    <p class="cp-hint">查询只调用只读接口，不会提交任何领取或抽奖。</p>
+    <div id="cp-observation" class="cp-observation"><p class="cp-empty">尚未查询。</p></div>
+  </section>
+
+  <section class="cp-panel" aria-label="选择与提交">
+    <h2>2. 选择并确认提交</h2>
+    <p class="cp-hint">会员宠爱礼按官方口径分三步：① 校验领取资格（只发 prizeId，不改状态）→ ② 获取并填写短信验证码 → ③ 提交领取（必须带验证码与数美设备标识）。
+      页面不会自动发短信、不会自动重发，也不会重放结果不确定的提交。</p>
+    <div id="cp-actions" class="cp-action-list"></div>
+    <p class="cp-hint">提交会真实改变账号状态，需二次确认；提交后自动回查官方状态核对结果。写接口按官方口径实现，尚未实测通过。</p>
+  </section>
+
+  <section class="cp-panel" aria-label="本地记录">
+    <h2>3. 本地记录与待核实</h2>
+    <div class="cp-table-wrap">
+      <table class="cp-table" aria-label="账号记录">
+        <thead><tr><th scope="col">账号</th><th scope="col">操作</th><th scope="col">本地记录</th><th scope="col">待核实</th><th scope="col">操作</th></tr></thead>
+        <tbody id="cp-records"><tr><td class="cp-empty" colspan="5">正在读取本地记录…</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="cp-panel" aria-label="未接通与未核实">
+    <h2>已实测 / 未接通 / 未核实（如实标注）</h2>
+    <h3>已实测通过的写接口</h3>
+    <ul id="cp-verified" class="cp-list"></ul>
+    <h3>未接通的能力</h3>
+    <ul id="cp-not-connected" class="cp-list"></ul>
+    <h3>写接口待实测（按官方口径实现，实测通过前不算完成）</h3>
+    <ul id="cp-unverified" class="cp-list"></ul>
+  </section>
+
+  <footer class="cp-footer"><span id="cp-sync">北京时间</span><span>不自动发短信、不循环重试、不重放结果不确定的提交</span></footer>
+</main>
+</body>
+</html>

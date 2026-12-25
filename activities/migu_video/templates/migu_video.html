@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>咪咕视频冰雪绽FUN · 本地工具台</title><link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/static/portal.css"><link rel="stylesheet" href="/static/workspace.css">
+  <link rel="stylesheet" href="/static/mobile.css?v=mobile-1">
+  <link rel="stylesheet" href="/activities/migu-video/static/migu-video.css">
+  <script src="/static/workspace.js" defer></script><script src="/static/mobile.js?v=mobile-1" defer></script>
+  <script src="/activities/migu-video/static/migu-video.js" defer></script>
+  {% include 'theme_head.html' %}
+</head>
+<body class="workspace-app" data-workspace="migu-video">
+<main class="portal-shell mv-shell">
+  <section class="mv-heading">
+    <div>
+      <p class="mv-kicker">中国移动活动</p>
+      <h1>咪咕视频「冰雪绽FUN」</h1>
+      <p class="mv-note">0 元 50GB 定向流量；打卡 7 天最高 100 元话费券；另有好礼上雪道抽奖。
+        主流程在本页完成：查询 → 选择 → 确认 → 提交 → 结果核对。</p>
+      <p class="mv-note">官方活动页仅作参考入口：
+        <a id="mv-entry" href="#" target="_blank" rel="noopener">打开官方活动页</a></p>
+    </div>
+    <div class="mv-actions">
+      <button id="mv-refresh" class="secondary" type="button">刷新本地记录</button>
+    </div>
+  </section>
+  <p id="mv-warning" class="mv-warning" role="status" hidden></p>
+  <p id="mv-feedback" class="mv-feedback" role="status" hidden></p>
+
+  <section class="mv-panel" aria-label="能力接通情况">
+    <h2>能力接通情况</h2>
+    <table class="mv-table" aria-label="能力接通情况">
+      <thead><tr><th scope="col">能力</th><th scope="col">状态</th><th scope="col">说明</th></tr></thead>
+      <tbody id="mv-capabilities"><tr><td class="mv-empty" colspan="3">正在读取…</td></tr></tbody>
+    </table>
+  </section>
+
+  <section class="mv-panel" aria-label="账号情况">
+    <div class="mv-toolbar">
+      <div><h2>共享账号 <span id="mv-total">—</span></h2><p id="mv-summary">正在读取本地记录…</p></div>
+    </div>
+    <div class="mv-table-wrap">
+      <table class="mv-table" aria-label="账号状态">
+        <thead><tr><th scope="col">共享账号</th><th scope="col">账号状态</th><th scope="col">50GB 流量</th>
+          <th scope="col">抽奖</th><th scope="col">操作</th></tr></thead>
+        <tbody id="mv-accounts"><tr><td class="mv-empty" colspan="5">正在读取各账号本地记录…</td></tr></tbody>
+      </table>
+    </div>
+    <footer class="mv-footer"><span id="mv-sync">北京时间</span>
+      <span>结果不确定的提交不会自动重放；遇到图形码或短信立即停止并转人工</span></footer>
+  </section>
+</main>
+<dialog id="mv-confirm" class="mv-dialog">
+  <form method="dialog">
+    <h2>确认提交领取</h2>
+    <p id="mv-confirm-text"></p>
+    <p class="mv-note">接口与静态 sign 已核实，但未在真实账号上核实响应；提交后若结果不确定不会自动重放。</p>
+    <menu>
+      <button value="cancel" class="secondary" type="submit">取消</button>
+      <button value="confirm" class="primary" type="submit">确认提交</button>
+    </menu>
+  </form>
+</dialog>
+</body>
+</html>

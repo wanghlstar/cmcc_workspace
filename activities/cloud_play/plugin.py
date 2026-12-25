@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from flask import Blueprint, jsonify, render_template, request
+from workspace.ui_assets import render_ui_page
 
 from features.checkin.client import CheckinError
 
@@ -89,7 +90,8 @@ def register(app, credentials, accounts, storage):
 
     @blueprint.get('/cloud-play')
     def page():
-        return render_template('cloud_play.html')
+        return render_ui_page('cloud-play', 'cloud_play.html', title='移动云盘·趣玩AI与会员宠爱礼 · 本地工具台',
+                             workspace='cloud-play', feature='')
 
     @blueprint.get('/api/cloud-play/status')
     def status():

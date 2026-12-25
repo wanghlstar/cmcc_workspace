@@ -1,5 +1,6 @@
 """和包活动路由（和包是独立凭据域，未授权时页面如实标注“未接通”）。"""
 from flask import Blueprint, jsonify, render_template, request
+from workspace.ui_assets import render_ui_page
 
 from activities.hebao.client import AUTHORIZATION_MISSING, HebaoError, clean_message
 from activities.hebao.scheduler import SCOPE, HebaoScheduler
@@ -44,7 +45,10 @@ def register(app, credentials, accounts, storage):
 
     @blueprint.get('/hebao')
     def page():
-        return render_template('hebao.html', authorization_missing=AUTHORIZATION_MISSING)
+        return render_ui_page(
+            'hebao', 'hebao.html', title='和包活动 · 本地工具台', workspace='hebao', feature='',
+            legacy_context={'authorization_missing': AUTHORIZATION_MISSING},
+        )
 
     @blueprint.get('/api/hebao/status')
     def status():

@@ -123,6 +123,15 @@
   const localHost=['localhost','127.0.0.1','[::1]'].includes(location.hostname);
   if(new URLSearchParams(location.search).get('desktop')==='1')sessionStorage.setItem('desktop-client','1');
   if(localHost&&sessionStorage.getItem('desktop-client')==='1')import('/static/desktop-window.js');
+  if(new URLSearchParams(location.search).get('embed')==='1'){
+    document.body.classList.add('workspace-embedded');
+    window.addEventListener('message', event => {
+      if (event.origin === location.origin && event.data?.type === 'accounts-changed') {
+        window.dispatchEvent(new Event('accounts-changed'));
+      }
+    });
+    return;
+  }
   const favicon=document.querySelector('link[rel="icon"]')||document.createElement('link');
   favicon.rel='icon';favicon.href='/favicon.ico';document.head.append(favicon);
   const symbols={grid:'layout-dashboard',chat:'message-circle',star:'star',recharge:'calendar-clock',

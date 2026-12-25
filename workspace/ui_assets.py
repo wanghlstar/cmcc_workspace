@@ -41,6 +41,15 @@ ROUTES: dict[str, str] = {
     'daily-gold': 'src/entries/daily-gold.tsx',
     'welfare-officer': 'src/entries/welfare-officer.tsx',
     'daily-gift': 'src/entries/daily-gift.tsx',
+    'bill26': 'src/entries/bill26.tsx',
+    'canvas-lottery': 'src/entries/canvas-lottery.tsx',
+    'cloud-play': 'src/entries/cloud-play.tsx',
+    'cmread-yuekan': 'src/entries/cmread-yuekan.tsx',
+    'guandan': 'src/entries/guandan.tsx',
+    'hebao': 'src/entries/hebao.tsx',
+    'hotline-week': 'src/entries/hotline-week.tsx',
+    'migu-video': 'src/entries/migu-video.tsx',
+    'qwhd-gifts': 'src/entries/qwhd-gifts.tsx',
     'access': 'src/entries/access.tsx',
     'feature-disabled': 'src/entries/feature-disabled.tsx',
 }
@@ -71,6 +80,15 @@ DEFAULT_ENABLED_ROUTES = frozenset((
     'daily-gold',
     'welfare-officer',
     'daily-gift',
+    'bill26',
+    'canvas-lottery',
+    'cloud-play',
+    'cmread-yuekan',
+    'guandan',
+    'hebao',
+    'hotline-week',
+    'migu-video',
+    'qwhd-gifts',
     'access',
     'feature-disabled',
 ))
@@ -100,6 +118,15 @@ SPA_ROUTE_KEYS = (
     'daily-gold',
     'welfare-officer',
     'daily-gift',
+    'bill26',
+    'canvas-lottery',
+    'cloud-play',
+    'cmread-yuekan',
+    'guandan',
+    'hebao',
+    'hotline-week',
+    'migu-video',
+    'qwhd-gifts',
 )
 
 
@@ -306,7 +333,7 @@ def render_ui_page(
     template_name: str = 'react_page.html',
     extra_template_context: dict | None = None,
 ):
-    if not ui_enabled(route_key) or not current_app.extensions.get('ui_assets'):
+    if not ui_enabled(route_key) or not current_app.extensions.get('ui_assets') or request.args.get('embed') == '1':
         return render_template(legacy_template, **(legacy_context or {}))
     assets = resolver.resolve(ROUTES[route_key], _manifest_path())
     if assets is None:
@@ -363,8 +390,9 @@ def apply_ui_response_headers(response) -> None:
         response.headers['Cache-Control'] = 'private, max-age=31536000, immutable'
     nonce = getattr(g, 'csp_nonce', None)
     if nonce:
+        frame_ancestors = "'self'" if request.args.get('embed') == '1' else "'none'"
         response.headers['Content-Security-Policy'] = (
             "default-src 'self'; script-src 'self'; "
             f"style-src 'self' 'nonce-{nonce}'; "
-            "connect-src 'self'; img-src 'self' data: https:; frame-ancestors 'none'"
+            f"connect-src 'self'; img-src 'self' data: https:; frame-ancestors {frame_ancestors}"
         )

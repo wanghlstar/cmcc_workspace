@@ -130,7 +130,9 @@ body.workspace-app {display:block;margin:0;padding:var(--ws-topbar) 0 0 var(--ws
   html[data-sidebar="collapsed"] .workspace-nav-group>summary{justify-content:center;padding-inline:0}
   html[data-sidebar="collapsed"] .workspace-nav-divider{margin:12px 6px}
 }
+body.workspace-app.workspace-embedded{padding:0;background:transparent}
 body.workspace-app > :is(.portal-shell,.shell,.task-shell,.activity-shell){width:100%;max-width:1680px;margin:0 auto;padding:28px 32px 24px;min-width:0}
+body.workspace-app.workspace-embedded > :is(.portal-shell,.shell,.task-shell,.activity-shell){padding:0 24px 24px}
 .workspace-app :is(.portal-shell>.portal-header,.shell>.topbar,.task-shell>.topbar,.activity-header){display:none}
 .workspace-app .account-manager-dialog .portal-header{display:flex}
 .workspace-app :is(.heading,.page-heading,.manager-intro){padding:0;margin:0 0 26px;align-items:center}

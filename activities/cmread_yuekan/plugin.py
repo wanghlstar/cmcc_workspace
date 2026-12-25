@@ -1,5 +1,6 @@
 """咪咕悦看随行活动路由。"""
 from flask import Blueprint, jsonify, render_template, request
+from workspace.ui_assets import render_ui_page
 
 from workspace.accounts.storage import LoginStorageError
 
@@ -50,7 +51,8 @@ def register(app, credentials, accounts, storage):
 
     @blueprint.get('/cmread-yuekan')
     def page():
-        return render_template('cmread_yuekan.html')
+        return render_ui_page('cmread-yuekan', 'cmread_yuekan.html', title='咪咕悦看随行 · 本地工具台',
+                             workspace='cmread-yuekan', feature='')
 
     @blueprint.get('/api/cmread-yuekan/status')
     def status():

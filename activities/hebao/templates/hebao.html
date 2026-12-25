@@ -17,7 +17,7 @@
     <div>
       <div class="hebao-period"><span class="hebao-limited">和包活动</span><span id="hebao-today"></span></div>
       <h1>和包活动</h1>
-      <p>{{ authorization_missing }} 和包是独立的凭据域，需要抓 activities/v1 请求的 Cookie 与活动页 ssoToken。</p>
+      <p>{{ authorization_missing }} 和包是独立的凭据域，需在手机和包 App 内抓 ump.cmpay.com/activities/v1 的 Cookie 与 ssoTokenLogin 的 ssoToken。</p>
     </div>
     <div class="hebao-heading-actions">
       <button id="hebao-refresh" class="portal-quiet" type="button">刷新</button>
@@ -44,10 +44,10 @@
       <label>账号
         <select id="auth-account"></select>
       </label>
-      <label>整段 Cookie（activities/v1 请求 Request Headers，含 act_sid 与 BSFIT_DEVICEID）
+      <label>整段 Cookie（手机和包 App 抓包 ump.cmpay.com/activities/v1 请求的 Request Headers，含 act_sid 与 BSFIT_DEVICEID）
         <textarea id="auth-cookie" rows="3" autocomplete="off" spellcheck="false"></textarea>
       </label>
-      <label>活动页 ssoToken（活动地址栏 URL 中的 ssoToken 参数）
+      <label>ssoToken（POST /activities/v1/login-common/ssoTokenLogin 请求体 JSON 中的 ssoToken 字段）
         <input id="auth-sso" type="text" autocomplete="off" spellcheck="false">
       </label>
       <div class="hebao-auth-actions"><button class="portal-primary" type="submit">保存和包授权</button></div>

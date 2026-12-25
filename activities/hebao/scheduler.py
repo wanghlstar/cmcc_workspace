@@ -19,17 +19,18 @@ WRITE_ACTIONS = frozenset({'sign', 'exchange', 'lead-claim', 'new-year-join'})
 ACTION_TARGET = {'sign': 'sign-exchange', 'exchange': 'sign-exchange',
                  'lead-claim': 'lead-generation', 'new-year-join': 'new-year-red-packet'}
 MANUAL_AUTHORIZATION_STEPS = (
-    '1. 在手机和包 App 打开「签到攒话费」活动，或电脑浏览器打开 https://ump.cmpay.com '
-    '登录和包账号（与工具台共享账号相互独立）。',
-    '2. 抓包工具（或浏览器 F12 → Network）筛选 ump.cmpay.com/activities/v1 的请求；'
-    '优先点开 signExchange/index 或任意 activities/v1 请求。',
+    '1. 在手机和包 App 打开「签到攒话费」活动（ump.cmpay.com 禁止电脑浏览器直接访问，'
+    '活动页运行在和包 App 内嵌 WebView 中），用 Charles／Proxyman／小黄鸟等抓手机和包 App 的流量。',
+    '2. 抓包筛选 ump.cmpay.com/activities/v1 的请求，点开 signExchange/index 或 '
+    'login-common/ssoTokenLogin。',
     '3. 复制该请求 Request Headers 里的「整段 Cookie」，必须包含 act_sid 和 BSFIT_DEVICEID '
     '（BSFIT_DEVICEID 同时是请求参数 opDfp）。',
-    '4. 在活动页地址栏或 SSO 跳转 URL 里找到 ssoToken= 后面的数字，一并复制。',
+    '4. 在 POST /activities/v1/login-common/ssoTokenLogin 的请求体 JSON 中取 ssoToken 字段值'
+    '（也可从 signin/index 的 URL 参数 ssoToken= 获取）；App 内嵌页地址栏看不到，请从抓包请求里取。',
     '5. 在下方选择对应账号，分别粘贴 Cookie 与 ssoToken 保存；保存后本包会先做只读登录与状态查询。',
     '6. 提交类操作（签到、兑换、领取）仍需在页面上逐次点击确认；本包不会自动换票或自动重登。',
 )
-NOTE = '和包是独立的凭据域，需要抓 activities/v1 请求的 Cookie（含 act_sid、BSFIT_DEVICEID）与活动页 ssoToken；未授权前不会发出任何和包请求。'
+NOTE = '和包是独立的凭据域，需在手机和包 App 内抓 ump.cmpay.com/activities/v1 的 Cookie（含 act_sid、BSFIT_DEVICEID）与 ssoTokenLogin 请求体里的 ssoToken；未授权前不会发出任何和包请求。'
 
 
 def today():

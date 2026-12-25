@@ -13,6 +13,18 @@ CSRF_EXEMPT_DESKTOP_PATHS = frozenset(('/_desktop/open', '/_desktop/quit'))
 CSRF_EXEMPT_PREFIXES = ('/coupon-verification/', '/login-verification/')
 CSRF_EXEMPT_PATHS = frozenset(('/api/coupons/sms-hook',))
 
+EMBEDDABLE_ACTIVITY_PATHS = frozenset((
+    '/bill26',
+    '/canvas-lottery',
+    '/cloud-play',
+    '/cmread-yuekan',
+    '/guandan',
+    '/hebao',
+    '/hotline-week',
+    '/migu-video',
+    '/qwhd-gifts',
+))
+
 
 def workspace_csrf_token() -> str:
     token = session.get('workspace_csrf_token')
@@ -76,9 +88,15 @@ def register_security_middleware(app) -> None:
         response.headers['Cache-Control'] = 'no-store'
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['Referrer-Policy'] = 'no-referrer'
+        frame_ancestors = (
+            "'self'"
+            if request.args.get('embed') == '1'
+            and request.path in EMBEDDABLE_ACTIVITY_PATHS
+            else "'none'"
+        )
         response.headers['Content-Security-Policy'] = (
             "default-src 'self'; script-src 'self'; style-src 'self'; "
-            "connect-src 'self'; img-src 'self' data: https:; frame-ancestors 'none'"
+            f"connect-src 'self'; img-src 'self' data: https:; frame-ancestors {frame_ancestors}"
         )
         if request.path.startswith(CSRF_EXEMPT_PREFIXES):
             response.headers['Content-Security-Policy'] = (

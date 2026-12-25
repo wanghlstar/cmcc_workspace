@@ -1,5 +1,6 @@
 """QWHD 好礼活动（qwhdhub 4 个新活动）页面与接口。"""
 from flask import Blueprint, jsonify, render_template, request
+from workspace.ui_assets import render_ui_page
 
 from features.checkin.client import CheckinError
 from .client import ACTIVITIES, clean_message
@@ -55,7 +56,8 @@ def register(app, credentials, accounts, storage):
 
     @blueprint.get('/qwhd-gifts')
     def page():
-        return render_template('qwhd_gifts.html')
+        return render_ui_page('qwhd-gifts', 'qwhd_gifts.html', title='QWHD 活动好礼 · 本地工具台',
+                             workspace='qwhd-gifts', feature='')
 
     @blueprint.get('/api/qwhd-gifts/status')
     def status():

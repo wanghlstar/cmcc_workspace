@@ -1,5 +1,6 @@
 """Discoverable 热线七日礼 activity routes."""
 from flask import Blueprint, jsonify, render_template, request
+from workspace.ui_assets import render_ui_page
 
 from features.checkin.client import CheckinError
 from .client import clean_message
@@ -45,7 +46,8 @@ def register(app, credentials, accounts, storage):
 
     @blueprint.get('/hotline-week')
     def page():
-        return render_template('hotline_week.html')
+        return render_ui_page('hotline-week', 'hotline_week.html', title='热线七日礼 · 本地工具台',
+                             workspace='hotline-week', feature='')
 
     @blueprint.get('/api/hotline-week/status')
     def status():

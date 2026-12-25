@@ -1,5 +1,6 @@
 """Discoverable 咪咕视频「冰雪绽FUN」activity routes."""
 from flask import Blueprint, jsonify, render_template, request
+from workspace.ui_assets import render_ui_page
 
 from features.checkin.client import CheckinError
 from .client import clean_message
@@ -45,7 +46,8 @@ def register(app, credentials, accounts, storage):
 
     @blueprint.get('/migu-video')
     def page():
-        return render_template('migu_video.html')
+        return render_ui_page('migu-video', 'migu_video.html', title='咪咕视频冰雪绽FUN · 本地工具台',
+                             workspace='migu-video', feature='')
 
     @blueprint.get('/api/migu-video/status')
     def status():

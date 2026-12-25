@@ -1,5 +1,6 @@
 """Discoverable, removable 全民掼蛋挑战赛 activity routes."""
 from flask import Blueprint, jsonify, render_template, request
+from workspace.ui_assets import render_ui_page
 
 from features.checkin.client import CheckinClient, CheckinError
 from .client import GuandanClient, clean_message
@@ -72,7 +73,8 @@ def register(app, credentials, accounts, storage):
 
     @blueprint.get('/guandan')
     def page():
-        return render_template('guandan.html')
+        return render_ui_page('guandan', 'guandan.html', title='全民掼蛋挑战赛 · 本地工具台',
+                             workspace='guandan', feature='')
 
     @blueprint.get('/api/guandan/status')
     def status():

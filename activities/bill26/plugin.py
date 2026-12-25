@@ -1,5 +1,6 @@
 """Discoverable 2026 年度通信人设（act-bill26）activity routes."""
 from flask import Blueprint, jsonify, render_template, request
+from workspace.ui_assets import render_ui_page
 
 from .client import Bill26Error, clean_message
 from .scheduler import SCOPE, Bill26Scheduler
@@ -58,7 +59,8 @@ def register(app, credentials, accounts, storage):
 
     @blueprint.get('/bill26')
     def page():
-        return render_template('bill26.html')
+        return render_ui_page('bill26', 'bill26.html', title='年度通信人设 · 本地工具台',
+                             workspace='bill26', feature='')
 
     @blueprint.get('/api/bill26/status')
     def status():

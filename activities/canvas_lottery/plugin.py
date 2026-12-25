@@ -1,5 +1,6 @@
 """画布抽奖（好运摇一摇 / 新人有好礼）活动路由。"""
 from flask import Blueprint, jsonify, render_template, request
+from workspace.ui_assets import render_ui_page
 
 from workspace.accounts.storage import LoginStorageError
 
@@ -50,7 +51,8 @@ def register(app, credentials, accounts, storage):
 
     @blueprint.get('/canvas-lottery')
     def page():
-        return render_template('canvas_lottery.html')
+        return render_ui_page('canvas-lottery', 'canvas_lottery.html', title='画布抽奖 · 本地工具台',
+                             workspace='canvas-lottery', feature='')
 
     @blueprint.get('/api/canvas-lottery/status')
     def status():

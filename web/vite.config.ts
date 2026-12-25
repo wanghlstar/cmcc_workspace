@@ -47,6 +47,15 @@ export default defineConfig({
         'daily-gold': resolve(rootDir, 'src/entries/daily-gold.tsx'),
         'welfare-officer': resolve(rootDir, 'src/entries/welfare-officer.tsx'),
         'daily-gift': resolve(rootDir, 'src/entries/daily-gift.tsx'),
+        'bill26': resolve(rootDir, 'src/entries/bill26.tsx'),
+        'canvas-lottery': resolve(rootDir, 'src/entries/canvas-lottery.tsx'),
+        'cloud-play': resolve(rootDir, 'src/entries/cloud-play.tsx'),
+        'cmread-yuekan': resolve(rootDir, 'src/entries/cmread-yuekan.tsx'),
+        'guandan': resolve(rootDir, 'src/entries/guandan.tsx'),
+        'hebao': resolve(rootDir, 'src/entries/hebao.tsx'),
+        'hotline-week': resolve(rootDir, 'src/entries/hotline-week.tsx'),
+        'migu-video': resolve(rootDir, 'src/entries/migu-video.tsx'),
+        'qwhd-gifts': resolve(rootDir, 'src/entries/qwhd-gifts.tsx'),
       },
       output: {
         manualChunks(id) {

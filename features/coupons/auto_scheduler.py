@@ -529,41 +529,43 @@ class CouponAutoScheduler:
             low_flow_budget = settings['low_flow_max_coupons'] if low_flow_active else None
             flow_blocked, flow_block_message, remaining = False, '', None
             if low_flow_active:
+                read_error = ''
                 try:
                     remaining_status, remaining = self._read_remaining(login_id)
                 except Exception:
                     logging.getLogger(__name__).exception('卡券自动兑换余量查询失败')
+                    remaining_status, remaining = 'unknown', None
+                    read_error = '查询套餐余量失败'
+                if remaining_status == 'unlimited':
+                    message = '流量不限量，跳过低余量兑换'
                     if source == 'low_flow':
-                        self._query_failed(login_id, source, '查询套餐余量失败，未兑换')
-                        return {'state': 'failed'}
-                    flow_blocked = True
-                    flow_block_message = '查询套餐余量失败，已跳过流量券'
-                else:
-                    if remaining_status != 'ok':
-                        message = ('流量不限量，跳过低余量兑换'
-                                   if remaining_status == 'unlimited'
-                                   else '未读取到国内通用流量余量，跳过低余量兑换')
-                        if source == 'low_flow':
-                            state['status'] = 'idle'
-                            state['message'] = message
-                            self._progress(login_id, message, 'info')
-                            return {'state': 'idle'}
-                        flow_blocked = True
-                        flow_block_message = message
-                    elif remaining > settings['low_flow_threshold_mb']:
-                        message = (f'国内通用流量剩余 {remaining:g} MB，'
-                                   f'高于阈值 {settings["low_flow_threshold_mb"]} MB')
-                        if source == 'low_flow':
-                            state['status'] = 'idle'
-                            state['message'] = message
-                            self._progress(login_id, message, 'info')
-                            return {'state': 'idle'}
-                        flow_blocked = True
-                        flow_block_message = message
-                    else:
-                        message = (f'国内通用流量剩余 {remaining:g} MB，'
-                                   f'准备低余量兑换')
+                        state['status'] = 'idle'
                         state['message'] = message
+                        self._progress(login_id, message, 'info')
+                        return {'state': 'idle'}
+                    flow_blocked = True
+                    flow_block_message = message
+                elif remaining_status != 'ok' or remaining is None:
+                    remaining = Decimal(0)
+                    message = (f'{read_error}，按剩余 0 MB 处理，准备低余量兑换'
+                               if read_error else
+                               '未读取到国内通用流量余量，按剩余 0 MB 处理，准备低余量兑换')
+                    state['message'] = message
+                    self._progress(login_id, message, 'warning')
+                elif remaining > settings['low_flow_threshold_mb']:
+                    message = (f'国内通用流量剩余 {remaining:g} MB，'
+                               f'高于阈值 {settings["low_flow_threshold_mb"]} MB')
+                    if source == 'low_flow':
+                        state['status'] = 'idle'
+                        state['message'] = message
+                        self._progress(login_id, message, 'info')
+                        return {'state': 'idle'}
+                    flow_blocked = True
+                    flow_block_message = message
+                else:
+                    message = (f'国内通用流量剩余 {remaining:g} MB，'
+                               f'准备低余量兑换')
+                    state['message'] = message
             if flow_blocked and flow_block_message:
                 state['message'] = flow_block_message
             reconciled_success = set()

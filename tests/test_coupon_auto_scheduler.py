@@ -1408,34 +1408,50 @@ class CouponAutoHardeningTests(unittest.TestCase):
         self.assertEqual(state['flow_used_mb'], 0)
         self.assertIn('高于阈值', state['message'])
 
-    def test_low_flow_unknown_or_unlimited_does_not_redeem(self):
-        for usage in (self._usage(None), self._usage(0, unlimited=True)):
-            with self.subTest(usage=usage):
-                uses = FakeUses()
-                uses.query = mock.Mock(side_effect=AssertionError('query must not run'))
-                scheduler = CouponAutoScheduler(
-                    uses, storage=Storage(),
-                    now=lambda: datetime(2026, 12, 14, 7, 10, tzinfo=SHANGHAI),
-                    sleep=lambda _: None, usage_query=lambda _, usage=usage: usage,
-                )
-                scheduler.save_settings('acc-1', {
-                    'enabled': True, 'low_flow_enabled': True,
-                    'low_flow_clock_1': '07:10', 'low_flow_clock_2': '12:10',
-                })
+    def test_low_flow_unknown_remaining_is_treated_as_zero_and_redeems(self):
+        uses = FakeUses()
+        scheduler = CouponAutoScheduler(
+            uses, storage=Storage(),
+            now=lambda: datetime(2026, 12, 14, 7, 10, tzinfo=SHANGHAI),
+            sleep=lambda _: None, usage_query=lambda _: self._usage(None),
+        )
+        scheduler.save_settings('acc-1', {
+            'enabled': True, 'low_flow_enabled': True,
+            'low_flow_clock_1': '07:10', 'low_flow_clock_2': '12:10',
+        })
 
-                result = scheduler.run_account(
-                    'acc-1', source='low_flow', low_flow_clock='07:10')
+        result = scheduler.run_account('acc-1', source='low_flow', low_flow_clock='07:10')
 
-                self.assertEqual(result, {'state': 'idle'})
-                uses.query.assert_not_called()
-                self.assertEqual(scheduler._state('acc-1')['flow_used_mb'], 0)
+        self.assertEqual(result, {'state': 'idle'})
+        self.assertEqual([call[0] for call in uses.calls], ['prepare', 'confirm'])
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['flow_used_mb'], 100)
+        self.assertIn('按剩余 0 MB 处理', state['message'])
 
-    def test_low_flow_query_failure_does_not_redeem(self):
+    def test_low_flow_unlimited_does_not_redeem(self):
+        uses = FakeUses()
+        uses.query = mock.Mock(side_effect=AssertionError('query must not run'))
+        scheduler = CouponAutoScheduler(
+            uses, storage=Storage(),
+            now=lambda: datetime(2026, 12, 14, 7, 10, tzinfo=SHANGHAI),
+            sleep=lambda _: None, usage_query=lambda _: self._usage(0, unlimited=True),
+        )
+        scheduler.save_settings('acc-1', {
+            'enabled': True, 'low_flow_enabled': True,
+            'low_flow_clock_1': '07:10', 'low_flow_clock_2': '12:10',
+        })
+
+        result = scheduler.run_account('acc-1', source='low_flow', low_flow_clock='07:10')
+
+        self.assertEqual(result, {'state': 'idle'})
+        uses.query.assert_not_called()
+        self.assertEqual(scheduler._state('acc-1')['flow_used_mb'], 0)
+
+    def test_low_flow_query_failure_is_treated_as_zero_and_redeems(self):
         def broken(_login_id):
             raise RuntimeError('usage down')
 
         uses = FakeUses()
-        uses.query = mock.Mock(side_effect=AssertionError('query must not run'))
         scheduler = CouponAutoScheduler(
             uses, storage=Storage(),
             now=lambda: datetime(2026, 12, 14, 7, 10, tzinfo=SHANGHAI),
@@ -1446,11 +1462,14 @@ class CouponAutoHardeningTests(unittest.TestCase):
             'low_flow_clock_1': '07:10', 'low_flow_clock_2': '12:10',
         })
 
-        result = scheduler.run_account('acc-1', source='low_flow', low_flow_clock='07:10')
+        with self.assertLogs('features.coupons.auto_scheduler', level='ERROR'):
+            result = scheduler.run_account('acc-1', source='low_flow', low_flow_clock='07:10')
 
-        self.assertEqual(result, {'state': 'failed'})
-        uses.query.assert_not_called()
-        self.assertEqual(scheduler._state('acc-1')['flow_used_mb'], 0)
+        self.assertEqual(result, {'state': 'idle'})
+        self.assertEqual([call[0] for call in uses.calls], ['prepare', 'confirm'])
+        state = scheduler._state('acc-1')
+        self.assertEqual(state['flow_used_mb'], 100)
+        self.assertIn('查询套餐余量失败，按剩余 0 MB 处理', state['message'])
 
     def test_low_flow_redeems_at_most_two_or_until_threshold_is_covered(self):
         class LowFlowUses(FakeUses):

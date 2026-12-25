@@ -29,6 +29,7 @@ READ_PATHS = {'user/info', 'info/commonInfo', 'mark31/markstatus',
               'task/taskList', 'task/getExchangeList', 'task/checkStock', 'task/taskInfo'}
 WRITE_PATHS = {'mark31/domark', 'markSeckill/redeem', 'groupmark/joingroup', 'groupmark/award',
                'task/getTaskAward', 'task/exchange', 'task/finishTask'}
+WRITE_PREFIXES = ('mark31/taskAward/',)
 RESULT_MESSAGES = {
     'PRIZE_NO_STOCK': '本场奖品已抢完',
     'NOT_TIME_IN': '当前不在官方活动时间内',
@@ -79,6 +80,26 @@ def _official_url(value, base=ENTRY, *, source='活动认证'):
     else:
         reason = '主机格式或端口与活动域不一致'
     raise CheckinError(f'{source}返回了不支持的跳转地址（{reason}，目标主机 {safe_host}）', 'SSO_REDIRECT')
+
+
+def _accumulate_claimable(month, count):
+    if count is None:
+        return []
+    items = []
+    for item in month.get('accumulateTaskInfo') or []:
+        if not isinstance(item, dict) or str(item.get('status') or '') == '1':
+            continue
+        task_id = str(item.get('id') or '')
+        if not task_id.isdigit():
+            continue
+        try:
+            days = int(item.get('num', item.get('order')))
+            lack = int(item.get('lackDay') or 0)
+        except (TypeError, ValueError):
+            continue
+        if days > 0 and days <= count and lack <= 0:
+            items.append({'id': task_id, 'days': days})
+    return sorted(items, key=lambda item: (item['days'], item['id']))
 
 
 def _data(response, *, stage=''):
@@ -165,9 +186,10 @@ class CheckinClient:
         raise CheckinError(f'{source}跳转次数过多', 'SSO_REDIRECT')
 
     def _post(self, client, path, body=None, *, snapshot=None, before_submit=None):
-        if path not in READ_PATHS | WRITE_PATHS:
+        writing = path in WRITE_PATHS or (
+            path.startswith(WRITE_PREFIXES) and path.rsplit('/', 1)[-1].isdigit())
+        if path not in READ_PATHS | WRITE_PATHS and not writing:
             raise ValueError('Unsupported check-in endpoint')
-        writing = path in WRITE_PATHS
         if writing:
             self._current(snapshot)
             if before_submit is not None:
@@ -289,6 +311,7 @@ class CheckinClient:
         count = int(count) if count is not None else None
         result = {'date': today, 'server_time': now.isoformat(),
                   'today_state': 'signed' if signed else 'unsigned', 'month_count': count,
+                  'accumulate_claimable': _accumulate_claimable(month, count),
                   'signin_message': '今日已签到' if signed else '今日尚未签到'}
         if flash_paused_until and now < flash_paused_until:
             return result, []
@@ -364,11 +387,65 @@ class CheckinClient:
             prize = ((result or {}).get('myPrize') or {}).get('name') or ''
             return status, str(prize)
 
+    @staticmethod
+    def _accumulate_message(claims):
+        parts = []
+        for claim in claims:
+            name = claim.get('name') or ('%s天奖励' % claim['days'])
+            if claim.get('state') == 'claimed':
+                text = '累计签到%s天领取%s' % (claim['days'], name)
+                detail = str((claim.get('activation') or {}).get('message') or '')
+                if detail:
+                    text += '（'+detail+'）'
+            else:
+                text = '累计签到%s天奖励未完成：%s' % (
+                    claim['days'], claim.get('message') or '等待官方确认')
+            parts.append(text)
+        return '；'.join(parts)
+
+    def _claim_accumulate(self, client, claimable, snapshot, before_submit):
+        claims = []
+        for item in claimable:
+            task_id, days = item['id'], item['days']
+            try:
+                response = self._post(client, 'mark31/taskAward/'+task_id, {},
+                                      snapshot=snapshot, before_submit=before_submit)
+            except CheckinError as error:
+                claims.append({'days': days, 'task_id': task_id, 'name': '', 'state': 'failed',
+                               'message': str(error), 'uncertain': error.uncertain})
+                break
+            if response.get('code') != 'SUCCESS':
+                code = str(response.get('status') or response.get('code') or 'UNKNOWN')
+                claims.append({'days': days, 'task_id': task_id, 'name': '', 'state': 'failed',
+                               'message': _result_message(code, '累计签到奖励暂未领取')})
+                break
+            data = response.get('data')
+            prize = data if isinstance(data, dict) else {}
+            claim = {'days': days, 'task_id': task_id, 'state': 'claimed',
+                     'name': str(prize.get('prizeName') or prize.get('name') or '')}
+            claims.append(claim)
+            activation = activate_super_double(self.credentials_provider, prize)
+            if activation:
+                claim['activation'] = activation
+                if activation.get('state') != 'activated':
+                    claim['state'] = 'needs_activation'
+                    break
+                if str(prize.get('prizeCategory') or '') == 'BUSINESS_COUPON':
+                    break
+        return claims
+
     def signin(self, *, before_submit=None, flash_paused_until=None):
         with self._session() as (client, snapshot):
             result, _ = self._inspect(client, flash_paused_until=flash_paused_until)
             if result['today_state'] == 'signed':
-                return {**result, 'state': 'already_signed', 'message': '今日已签到，已跳过重复提交', 'submitted': False}
+                done = {**result, 'state': 'already_signed', 'message': '今日已签到，已跳过重复提交', 'submitted': False}
+                claims = self._claim_accumulate(client, result.get('accumulate_claimable', []), snapshot, before_submit)
+                if claims:
+                    detail = self._accumulate_message(claims)
+                    done['accumulate_claims'] = claims
+                    done['accumulate_message'] = detail
+                    done['message'] += '；' + detail
+                return done
             response = self._post(client, 'mark31/domark', {'date': result['date']},
                                   snapshot=snapshot, before_submit=before_submit)
             updated, _ = self._inspect(client, flash_paused_until=flash_paused_until)
@@ -385,6 +462,12 @@ class CheckinClient:
                     detail = str(activation.get('message') or '')
                     if detail:
                         result['message'] = message + '；' + detail
+                claims = self._claim_accumulate(client, updated.get('accumulate_claimable', []), snapshot, before_submit)
+                if claims:
+                    detail = self._accumulate_message(claims)
+                    result['accumulate_claims'] = claims
+                    result['accumulate_message'] = detail
+                    result['message'] += '；' + detail
                 return result
             code = str(response.get('status') or response.get('code') or 'UNKNOWN')
             return {**updated, 'state': 'failed', 'message': _result_message(code, '官方尚未确认签到成功'), 'submitted': True}

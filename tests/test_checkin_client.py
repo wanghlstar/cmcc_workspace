@@ -2,7 +2,7 @@ import copy
 from datetime import datetime, timedelta
 import time
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from curl_cffi import requests
 
 from features.checkin.client import CheckinClient, CheckinError, ENTRY, FLASH_PRODUCT, PreparedFlash
@@ -32,6 +32,9 @@ class ProtocolSession:
         self.other_zones = []
         self.end_time = NOW+3600000
         self.team_state = 0
+        self.accumulate_times = None
+        self.accumulate_items = []
+        self.award_prizes = {}
 
     def get(self, url, **kwargs):
         self.calls.append(('GET', url, kwargs))
@@ -52,7 +55,14 @@ class ProtocolSession:
             data = {'sysTime': self.now, 'isMark31': True}
         elif path == 'mark31/markstatus':
             data = {'markstatus': [{'date': '20261029', 'status': self.today_status or ('1' if self.signed else '0')}],
-                    'userinfo': {'accumulateTimes': 1 if self.signed else 0}}
+                    'userinfo': {'accumulateTimes': self.accumulate_times if self.accumulate_times is not None else 1 if self.signed else 0},
+                    'accumulateTaskInfo': self.accumulate_items}
+        elif path.startswith('mark31/taskAward/'):
+            task_id = path.rsplit('/', 1)[-1]
+            for item in self.accumulate_items:
+                if str(item.get('id')) == task_id:
+                    item['status'] = '1'
+            data = self.award_prizes.get(task_id, {'prizeName': '测试奖励', 'prizeCategory': 'FLOW'})
         elif path == 'markSeckill/secConfig':
             data = {'secKillData': {'mainTitle': self.flash_title,
                     'secKillZones': [*self.other_zones, {'id': 123, 'startTime': self.start_time, 'endTime': self.end_time,
@@ -161,6 +171,47 @@ class CheckinProtocolTests(unittest.TestCase):
         before.reset_mock()
         self.client(session).signin(before_submit=before)
         before.assert_not_called()
+
+
+    def test_already_signed_claims_one_unlocked_accumulate_reward(self):
+        session = ProtocolSession(signed=True)
+        session.accumulate_times = 25
+        session.accumulate_items = [
+            {'id': '313019', 'order': '25', 'num': '25', 'status': None},
+            {'id': '313018', 'order': '24', 'num': '24', 'status': None},
+            {'id': '313016', 'order': '22', 'num': '22', 'status': '1'},
+        ]
+        session.award_prizes['313018'] = {
+            'prizeName': '24签500MB日包(需激活)', 'prizeCategory': 'BUSINESS_COUPON',
+            'useUrl': 'https://wx.10086.cn/qwhdhub/diy-client/1126121356?A_C_CODE=x',
+        }
+        with patch('features.checkin.client.activate_super_double', return_value={
+                'state': 'activated', 'message': '已自动激活签到奖励：第25天500MB日包流量券'}) as activate:
+            result = self.client(session).signin()
+        self.assertEqual(result['state'], 'already_signed')
+        self.assertIn('累计签到24天领取24签500MB日包(需激活)', result['message'])
+        self.assertIn('第25天500MB日包流量券', result['message'])
+        self.assertEqual([item['task_id'] for item in result['accumulate_claims']], ['313018'])
+        awards = [call for call in session.calls if '/mark31/taskAward/' in call[1]]
+        self.assertEqual([call[1].rsplit('/', 1)[-1] for call in awards], ['313018'])
+        self.assertEqual(awards[0][2], {})
+        activate.assert_called_once()
+
+    def test_signin_claims_accumulate_rewards_after_daily_domark(self):
+        session = ProtocolSession(signed=False)
+        session.accumulate_times = 7
+        session.accumulate_items = [
+            {'id': '310084', 'order': '7', 'num': '7', 'status': None},
+        ]
+        session.award_prizes['310084'] = {'prizeName': '7签话费券', 'prizeCategory': 'FEE'}
+        result = self.client(session).signin()
+        self.assertEqual(result['state'], 'signed')
+        self.assertIn('累计签到7天领取7签话费券', result['message'])
+        writes = [call[1] for call in session.calls
+                  if '/mark31/domark' in call[1] or '/mark31/taskAward/' in call[1]]
+        self.assertEqual(len(writes), 2)
+        self.assertTrue(writes[0].endswith('/mark31/domark'))
+        self.assertTrue(writes[1].endswith('/mark31/taskAward/310084'))
 
     def test_flash_will_not_send_early(self):
         session = ProtocolSession(now=NOW-1000)

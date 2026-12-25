@@ -606,7 +606,9 @@ class CheckinScheduler:
                         if task['state'] in ('preparing', 'running', 'stopping'):
                             continue
                         if result.get('date') == today and result.get('today_state') == 'signed':
-                            task.update(state='already_signed', message='今日已签到，已核对官方记录', next_run_at=self._next(task['clock']))
+                            extra = observation.get('accumulate_message')
+                            message = '今日已签到，已核对官方记录' + ('；' + extra if extra else '')
+                            task.update(state='already_signed', message=message, next_run_at=self._next(task['clock']))
                         elif task['state'] in ('failed', 'login_required', 'interrupted'):
                             task['next_run_at'] = self._retry_at(task['clock'])
                     self._commit(updated)
@@ -653,7 +655,9 @@ class CheckinScheduler:
                     today_state=observed.get('today_state', 'unknown') if current else 'unknown',
                     month_count=observed.get('month_count') if observed.get('date', '')[:6] == now.strftime('%Y%m') else None,
                     last_signin_at=observed.get('last_signin_at'),
-                    signin_message='今日已签到' if current and observed.get('today_state') == 'signed'
+                    signin_message=('今日已签到' + ('；' + observed['accumulate_message']
+                        if observed.get('accumulate_message') else ''))
+                        if current and observed.get('today_state') == 'signed'
                         else observed.get('query_message') or observed.get('signin_message', '尚未查询'),
                     flash_kind=flash_kind,
                     flash_next_at=flash_next_at,
@@ -682,7 +686,9 @@ class CheckinScheduler:
                                     next_run_at=self._next_flash(task['clock'], observations[task['login_id']], now))
                 if (task['kind'] == 'signin' and task['enabled'] and info.get('today_state') == 'signed'
                         and task['state'] not in ('preparing', 'running', 'stopping')):
-                    task.update(state='already_signed', message='今日已签到，已核对官方记录')
+                    extra = observations.get(task['login_id'], {}).get('accumulate_message')
+                    task.update(state='already_signed',
+                                message='今日已签到，已核对官方记录' + ('；' + extra if extra else ''))
             return {'accounts': accounts, 'tasks': tasks, 'products': list(products.values()),
                     'settings': deepcopy(self.data['settings']),
                     'automation': deepcopy(self.data['automation']),

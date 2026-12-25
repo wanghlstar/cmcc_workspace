@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from threading import Event, Lock, Thread
 
 from activities.hebao.client import (ACTIVITIES, AUTHORIZATION_MISSING, HebaoClient, HebaoError,
-                                     prize_state, sign_state)
+                                     parse_authorization, prize_state, sign_state)
 
 SCOPE = 'hebao'
 CREDENTIAL_SCOPE = 'hebao'
@@ -19,14 +19,17 @@ WRITE_ACTIONS = frozenset({'sign', 'exchange', 'lead-claim', 'new-year-join'})
 ACTION_TARGET = {'sign': 'sign-exchange', 'exchange': 'sign-exchange',
                  'lead-claim': 'lead-generation', 'new-year-join': 'new-year-red-packet'}
 MANUAL_AUTHORIZATION_STEPS = (
-    '1. 用电脑浏览器打开 https://ump.cmpay.com 并用和包账号登录（和包账号与工具台共享账号相互独立）。',
-    '2. 进入「签到攒话费」或「话费狂欢季」活动页，确认页面能显示你的签到/领取状态。',
-    '3. 按 F12 打开开发者工具 → Network，刷新活动页，点开任意 activities/v1 请求，'
-    '复制 Request Headers 里的整段 Cookie。',
-    '4. 在「和包授权」里选择对应账号并粘贴 Cookie 保存；保存后本包才会启用只读查询。',
-    '5. 提交类操作（签到、兑换、领取）仍需在页面上逐次点击确认；本包不会自动换票或自动重登。',
+    '1. 在手机和包 App 打开「签到攒话费」活动，或电脑浏览器打开 https://ump.cmpay.com '
+    '登录和包账号（与工具台共享账号相互独立）。',
+    '2. 抓包工具（或浏览器 F12 → Network）筛选 ump.cmpay.com/activities/v1 的请求；'
+    '优先点开 signExchange/index 或任意 activities/v1 请求。',
+    '3. 复制该请求 Request Headers 里的「整段 Cookie」，必须包含 act_sid 和 BSFIT_DEVICEID '
+    '（BSFIT_DEVICEID 同时是请求参数 opDfp）。',
+    '4. 在活动页地址栏或 SSO 跳转 URL 里找到 ssoToken= 后面的数字，一并复制。',
+    '5. 在下方选择对应账号，分别粘贴 Cookie 与 ssoToken 保存；保存后本包会先做只读登录与状态查询。',
+    '6. 提交类操作（签到、兑换、领取）仍需在页面上逐次点击确认；本包不会自动换票或自动重登。',
 )
-NOTE = '和包是独立的凭据域，工具台内没有和包登录实现；未粘贴授权前不会发出任何和包请求。'
+NOTE = '和包是独立的凭据域，需要抓 activities/v1 请求的 Cookie（含 act_sid、BSFIT_DEVICEID）与活动页 ssoToken；未授权前不会发出任何和包请求。'
 
 
 def today():
@@ -95,14 +98,26 @@ class HebaoScheduler:
         except Exception as error:
             self.warnings.append(f'读取和包授权失败：{error}')
             return None
-        return value if isinstance(value, dict) and value.get('cookie') else None
+        if not isinstance(value, dict) or not value.get('cookie'):
+            return None
+        parsed = parse_authorization(value.get('cookie'), value.get('sso_token'))
+        if parsed['missing'] or not parsed['sso_token']:
+            return None
+        return {**value, **parsed}
 
-    def save_authorization(self, login_id, cookie):
-        cookie = (cookie or '').strip()
-        if not cookie:
-            raise HebaoError('请粘贴浏览器里复制到的整段 Cookie。', 'COOKIE_REQUIRED', 400)
-        self.storage.save_credentials(CREDENTIAL_SCOPE, login_id, {'cookie': cookie, 'source': 'manual-paste'})
+    def save_authorization(self, login_id, cookie, sso_token='', login_jrn=''):
+        parsed = parse_authorization(cookie, sso_token)
+        if parsed['missing']:
+            raise HebaoError('Cookie 缺少 ' + '、'.join(parsed['missing']) +
+                             '，请抓 activities/v1 请求并复制完整 Cookie。', 'COOKIE_REQUIRED', 400)
+        if not parsed['sso_token']:
+            raise HebaoError('请提供活动页 URL 中的 ssoToken 参数。', 'SSO_TOKEN_REQUIRED', 400)
+        data = {'cookie': parsed['cookie'], 'sso_token': parsed['sso_token'],
+                'op_dfp': parsed['op_dfp'], 'act_sid': parsed['act_sid'],
+                'login_jrn': (login_jrn or 'ACT6262').strip(), 'source': 'manual-capture'}
+        self.storage.save_credentials(CREDENTIAL_SCOPE, login_id, data)
         self.warnings = [item for item in self.warnings if '和包授权' not in item]
+        return data
 
     def forget(self, login_id):
         """账号被移除时清理该账号的和包记录与和包授权。"""

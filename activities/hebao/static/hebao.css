@@ -1,24 +1,32 @@
-.hebao { max-width: 960px; margin: 0 auto; padding: 16px; font-family: system-ui, "Microsoft YaHei", sans-serif; }
-.hebao h1 { font-size: 22px; margin: 0 0 8px; }
-.hebao .note { color: #9a3412; background: #fff7ed; border: 1px solid #fed7aa; padding: 8px 12px; border-radius: 6px; }
-.hebao .card { border: 1px solid #e5e7eb; border-radius: 8px; padding: 12px 16px; margin: 12px 0; }
-.hebao .card h2 { font-size: 16px; margin: 0 0 8px; }
-.hebao .hint { color: #6b7280; font-size: 13px; }
-.hebao .banner { border-radius: 6px; padding: 10px 12px; margin: 12px 0; }
-.hebao .banner.blocked { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
-.hebao .banner.ready { background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; }
-.hebao .activities { list-style: none; padding: 0; margin: 0; }
-.hebao .activities li { padding: 6px 0; border-bottom: 1px dashed #e5e7eb; }
-.hebao .accounts .row { border: 1px solid #e5e7eb; border-radius: 6px; padding: 10px; margin-bottom: 8px; }
-.hebao .accounts .row .head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.hebao .tag { font-size: 12px; border-radius: 4px; padding: 1px 6px; background: #f3f4f6; color: #374151; }
-.hebao .tag.on { background: #dcfce7; color: #166534; }
-.hebao .tag.off { background: #fee2e2; color: #991b1b; }
-.hebao .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
-.hebao button { border: 1px solid #d1d5db; background: #fff; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
-.hebao button[disabled] { opacity: .5; cursor: not-allowed; }
-.hebao .steps { margin: 0; padding-left: 20px; color: #374151; font-size: 14px; }
-.hebao .auth-form { display: grid; gap: 8px; margin-top: 12px; }
-.hebao .auth-form label { display: grid; gap: 4px; font-size: 13px; }
-.hebao .auth-form textarea, .hebao .auth-form select { width: 100%; box-sizing: border-box; }
-.hebao .result { font-size: 14px; white-space: pre-wrap; }
+.hebao-shell{padding:24px 16px 48px}
+.hebao-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:16px}
+.hebao-heading h1{margin:4px 0 6px;font-size:22px}
+.hebao-heading p{margin:0;color:var(--text-tertiary,#7a7a7a);font-size:13px}
+.hebao-period{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--text-tertiary,#7a7a7a);margin-bottom:2px}
+.hebao-limited{padding:2px 8px;border-radius:999px;background:rgba(250,173,20,.16);color:#ad6800;font-size:11px}
+.hebao-heading-actions{display:flex;gap:8px}
+.hebao-banner{margin:0 0 12px;font-size:13px;color:#ad6800}
+.hebao-banner.ready{color:#389e0d}
+.hebao-feedback{margin:0 0 12px;font-size:13px;color:#ad6800;white-space:pre-wrap}
+.hebao-panel{border:1px solid var(--border-color,#ececec);border-radius:12px;padding:16px;background:var(--bg-elevated,#fff);margin-bottom:16px}
+.hebao-toolbar{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.hebao-toolbar h2{margin:0;font-size:16px}
+.hebao-toolbar p{margin:4px 0 0;font-size:12.5px;color:var(--text-tertiary,#7a7a7a)}
+.hebao-activities{list-style:none;padding:0;margin:0;font-size:13px;color:var(--text-secondary,#595959)}
+.hebao-activities li{padding:8px 0;border-bottom:1px solid var(--border-color,#f2f2f2)}
+.hebao-activities li:last-child{border-bottom:0}
+.hebao-accounts .row{border:1px solid var(--border-color,#ececec);border-radius:10px;padding:12px;margin-bottom:10px}
+.hebao-accounts .row:last-child{margin-bottom:0}
+.hebao-accounts .head{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+.hebao-accounts .hint{font-size:12.5px;color:var(--text-tertiary,#7a7a7a);margin:4px 0}
+.hebao-tag{font-size:11.5px;border-radius:999px;padding:1px 8px;background:rgba(0,0,0,.05);color:var(--text-secondary,#595959)}
+.hebao-tag.on{background:rgba(82,196,26,.14);color:#389e0d}
+.hebao-tag.off{background:rgba(255,77,79,.14);color:#cf1322}
+.hebao-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.hebao-actions button{padding:6px 10px;font-size:12px}
+.hebao-steps{margin:0;padding-left:20px;color:var(--text-secondary,#595959);font-size:13px;line-height:1.9}
+.hebao-auth-form{display:grid;gap:12px;margin-top:16px;max-width:560px}
+.hebao-auth-form label{display:grid;gap:4px;font-size:13px;color:var(--text-secondary,#595959)}
+.hebao-auth-form textarea,.hebao-auth-form input,.hebao-auth-form select{width:100%;box-sizing:border-box;font-size:13px}
+.hebao-auth-form select{max-width:320px}
+.hebao-auth-actions{display:flex;gap:8px}

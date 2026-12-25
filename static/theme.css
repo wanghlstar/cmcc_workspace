@@ -117,6 +117,10 @@ html[data-theme="dark"] {
   --ws-blue: #8abaff;
   --ws-blue-soft: #213a5c;
   --ws-blue-hover: #427bc4;
+  --text-tertiary: var(--ws-muted); --text-secondary: var(--ws-text); --border-color: var(--ws-line);
+  --bg-elevated: var(--ws-paper); --card: var(--ws-paper); --ws-card: var(--ws-paper); --ws-border: var(--ws-line);
+  --portal-surface: var(--ws-paper); --portal-card: var(--ws-paper); --portal-border: var(--ws-line);
+  --portal-muted: var(--ws-muted);
   --theme-raised: #212e40;
   --theme-hover: #253750;
   --theme-action: #285dab;

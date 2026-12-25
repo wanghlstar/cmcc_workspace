@@ -1,27 +1,27 @@
-/* 咪咕悦看随行页面样式（沿用工具台基础样式，仅补本活动布局）。 */
-.cy-shell { max-width: 1100px; margin: 0 auto; padding: 16px; }
-.cy-heading { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
-.cy-kicker { margin: 0; font-size: 12px; letter-spacing: .08em; opacity: .7; }
-.cy-note, .cy-hint, .cy-meta, .cy-sub, .cy-checked { font-size: 13px; opacity: .78; }
-.cy-panel { margin-top: 16px; padding: 14px 16px; border: 1px solid rgba(127, 127, 127, .28); border-radius: 10px; }
-.cy-panel h2 { margin: 0 0 8px; font-size: 16px; }
-.cy-warning, .cy-feedback { margin: 12px 0 0; padding: 8px 12px; border-radius: 8px; font-size: 14px; }
-.cy-warning.warn, .cy-feedback.warn, .cy-manual { background: rgba(214, 120, 40, .14); color: #a8560f; }
-.cy-feedback.ok { background: rgba(40, 150, 90, .14); color: #1f7a4c; }
-.cy-plugins { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
-.cy-card { padding: 12px; border: 1px solid rgba(127, 127, 127, .24); border-radius: 10px; }
-.cy-card h3 { margin: 0 0 6px; font-size: 15px; }
-.cy-flag { margin: 8px 0; padding: 6px 10px; border-radius: 8px; background: rgba(214, 120, 40, .14); color: #a8560f; font-size: 13px; }
-.cy-table-wrap { overflow-x: auto; }
-.cy-table, .cy-prizes { width: 100%; border-collapse: collapse; font-size: 14px; }
-.cy-table th, .cy-table td, .cy-prizes th, .cy-prizes td { padding: 8px 10px; text-align: left; border-bottom: 1px solid rgba(127, 127, 127, .2); vertical-align: top; }
-.cy-prizes { margin: 8px 0; font-size: 13px; }
-.cy-ops { display: flex; gap: 8px; flex-wrap: wrap; }
-.cy-ops button[disabled] { opacity: .45; cursor: not-allowed; }
-.cy-confirm { margin-top: 12px; padding: 12px; border: 1px solid rgba(214, 120, 40, .5); border-radius: 10px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-.cy-confirm[hidden] { display: none; }
-.cy-pending, .cy-rules, .cy-texts { margin: 8px 0 0; padding-left: 20px; font-size: 14px; }
-.cy-pending li { margin-bottom: 6px; }
-.cy-empty { font-size: 13px; opacity: .7; }
-.cy-switch, .cy-time { display: inline-flex; gap: 8px; align-items: center; margin-right: 16px; font-size: 14px; }
-.cy-footer { margin-top: 16px; display: flex; gap: 12px; justify-content: space-between; flex-wrap: wrap; font-size: 12px; opacity: .7; }
+.cy-shell{padding:24px 16px 48px}
+.cy-heading{display:flex;gap:16px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;margin-bottom:16px}
+.cy-heading h1{margin:4px 0 6px;font-size:22px}
+.cy-kicker{margin:0;font-size:12px;letter-spacing:.08em;color:var(--ws-muted)}
+.cy-note,.cy-hint,.cy-meta,.cy-sub,.cy-checked{font-size:13px;color:var(--text-tertiary)}
+.cy-panel{margin-bottom:16px;padding:16px;border:1px solid var(--border-color,#ececec);border-radius:12px;background:var(--bg-elevated,#fff)}
+.cy-panel h2{margin:0 0 8px;font-size:16px}
+.cy-warning,.cy-feedback{margin:12px 0 0;padding:8px 12px;border-radius:8px;font-size:13px;color:#ad6800}
+.cy-warning.warn,.cy-feedback.warn,.cy-manual{background:rgba(250,173,20,.14);color:#ad6800}
+.cy-feedback.ok{background:rgba(82,196,26,.14);color:#389e0d}
+.cy-plugins{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+.cy-card{padding:12px;border:1px solid var(--border-color,#ececec);border-radius:10px}
+.cy-card h3{margin:0 0 6px;font-size:15px}
+.cy-flag{margin:8px 0;padding:6px 10px;border-radius:8px;background:rgba(250,173,20,.14);color:#ad6800;font-size:13px}
+.cy-table-wrap{overflow-x:auto}
+.cy-table,.cy-prizes{width:100%;border-collapse:collapse;font-size:13px}
+.cy-table th,.cy-table td,.cy-prizes th,.cy-prizes td{padding:10px 10px;text-align:left;border-bottom:1px solid var(--border-color,#f2f2f2);vertical-align:top}
+.cy-table th{font-weight:600;font-size:12px;color:var(--text-tertiary)}
+.cy-prizes{margin:8px 0;font-size:13px}
+.cy-ops{display:flex;gap:8px;flex-wrap:wrap}
+.cy-confirm{margin-top:12px;padding:12px;border:1px solid rgba(196,103,0,.4);border-radius:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.cy-confirm[hidden]{display:none}
+.cy-pending,.cy-rules,.cy-texts{margin:8px 0 0;padding-left:20px;font-size:13px}
+.cy-pending li{margin-bottom:6px}
+.cy-empty{font-size:13px;color:var(--text-tertiary)}
+.cy-switch,.cy-time{display:inline-flex;gap:8px;align-items:center;margin-right:16px;font-size:13px}
+.cy-footer{margin-top:16px;display:flex;gap:12px;justify-content:space-between;flex-wrap:wrap;font-size:12px;color:var(--text-tertiary)}

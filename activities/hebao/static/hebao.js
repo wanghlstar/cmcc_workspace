@@ -33,7 +33,9 @@
   }
 
   function showResult(message) {
-    document.getElementById('result').textContent = message;
+    var node = document.getElementById('result');
+    node.hidden = !message;
+    node.textContent = message || '';
   }
 
   // 只有回查官方记录确认后才算完成；其余状态一律如实显示，未知状态有安全兜底。
@@ -92,7 +94,7 @@
 
     var actions = el('div', 'actions');
     ACTIONS.forEach(function (action) {
-      var button = el('button', null, action.label);
+      var button = el('button', 'portal-secondary', action.label);
       button.type = 'button';
       if (action.write && !row.authorized) {
         button.disabled = true;
@@ -122,10 +124,11 @@
   function render(data) {
     var banner = document.getElementById('banner');
     banner.hidden = false;
-    banner.className = 'banner ' + (data.authorization_connected ? 'ready' : 'blocked');
+    banner.className = 'hebao-banner' + (data.authorization_connected ? ' ready' : '');
     banner.textContent = data.authorization_connected
       ? '和包授权已接通：可以查询官方状态；提交类操作仍需逐次确认。'
       : '和包授权尚未接通，暂不能提交。未授权的账号不会发出任何和包请求。';
+    document.getElementById('hebao-today').textContent = data.today || '';
 
     var list = document.getElementById('activities');
     list.textContent = '';
@@ -162,18 +165,22 @@
   document.getElementById('auth-form').addEventListener('submit', function (event) {
     event.preventDefault();
     var cookie = document.getElementById('auth-cookie').value;
+    var ssoToken = document.getElementById('auth-sso').value;
     var id = document.getElementById('auth-account').value;
     if (!id) { showResult('请先选择账号。'); return; }
     request('/api/hebao/authorization', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: id, cookie: cookie })
+      body: JSON.stringify({ id: id, cookie: cookie, sso_token: ssoToken })
     }).then(function (data) {
       document.getElementById('auth-cookie').value = '';
+      document.getElementById('auth-sso').value = '';
       showResult(data.message || '已保存');
       return load();
     }).catch(function (error) { showResult(error.message); });
   });
+
+  document.getElementById('hebao-refresh').addEventListener('click', function () { load(); });
 
   load();
 })();

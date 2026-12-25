@@ -64,7 +64,8 @@ def register(app, credentials, accounts, storage):
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict) or not isinstance(payload.get('id'), str):
             raise HebaoError('请选择账号。', 'INVALID_OPERATION', 400)
-        controller.scheduler.save_authorization(payload['id'], payload.get('cookie'))
+        controller.scheduler.save_authorization(payload['id'], payload.get('cookie'),
+                                                payload.get('sso_token'), payload.get('login_jrn'))
         return jsonify({'status': 'ok', 'message': '和包授权已保存；提交类操作仍需逐次确认。'})
 
     app.register_blueprint(blueprint)

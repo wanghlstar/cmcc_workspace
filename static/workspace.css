@@ -8,6 +8,12 @@
   --ws-green:#0eae79; --ws-orange:#ed922b; --ws-red:#df6168;
   --ws-sidebar:224px; --ws-topbar:60px;
   --green:var(--ws-blue); --lime:var(--ws-blue); --muted:var(--ws-muted); --line:var(--ws-line);
+  /* Compatibility aliases for activity pages so light/dark themes stay consistent. */
+  --text-tertiary:var(--ws-muted); --text-secondary:var(--ws-text);
+  --border-color:var(--ws-line); --bg-elevated:var(--ws-paper);
+  --card:var(--ws-paper); --ws-card:var(--ws-paper); --ws-border:var(--ws-line);
+  --portal-surface:var(--ws-paper); --portal-card:var(--ws-paper);
+  --portal-border:var(--ws-line); --portal-muted:var(--ws-muted);
   font-family:Inter,"Segoe UI","Microsoft YaHei",system-ui,sans-serif;
   font-size:14px; color:var(--ws-ink); background:var(--ws-bg); font-synthesis:none;
 }

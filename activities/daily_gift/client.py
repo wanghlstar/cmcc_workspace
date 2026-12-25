@@ -21,12 +21,24 @@ PAGE_URL = (ORIGIN + '/coc3/canvas/rightsmarket-h5-canvas/online/271rrlhlbld'
 PAGE_KEY = '271rrlhlbld'
 CHANNEL = 'P00000050508'
 SIGN_TASK_ID = 3157
-LOTTERY_IDS = (17788, 17789, 18091)
+LOTTERY_IDS = (17788, 17789, 18091, 18007, 17765)
+# 真实抓包中「日日领好礼」主页面的渠道与认证参数（与三日签基础页分开）
+HAR_CHANNEL = 'P00000152630'
+HAR_WT_AC = 'P00000154511_'
+HAR_ENTRY = '271rrlhlqld'
+# HAR 活动: activityId -> (抽奖 body 的 referer, 活动页 key)
+LOTTERY_PAGES = {
+    18091: ('271rrlhlqld&26smncld', '26smncld'),
+    18007: ('271rrlhlqld&26smncld', '26smncld'),
+    17765: ('271rrlhlqld&zzcj3', 'zzcj2'),
+}
 USER_AGENT = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
               '(KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36')
 TASK_PATHS = {
     '/cmpp-manage/task/getTaskSignInfo',
     '/cmpp-manage/task/accumulateSign',
+    '/cmpp-manage/lottery/receivePrize',
+    '/cmpp-manage/lottery/giveUpPrize',
 }
 LOTTERY_PATHS = {
     '/cmpp-manage/lottery/residueLotteryCount',
@@ -199,8 +211,8 @@ class DailyGiftClient:
             text = str(data.get('mutexRemind') or data.get('preRemind') or '存在活动互斥')
             raise DailyGiftError(text[:100], 'ACTIVITY_MUTEX', 409)
 
-    def _wheel_params(self, client, token):
-        wheel = SurpriseWheel(token, USER_AGENT, PAGE_URL, storage=self.storage)
+    def _wheel_params(self, client, token, page_url=PAGE_URL):
+        wheel = SurpriseWheel(token, USER_AGENT, page_url, storage=self.storage)
 
         def transport(body, headers):
             try:
@@ -222,35 +234,65 @@ class DailyGiftClient:
             raise DailyGiftError(str(error), error.code, error.status) from error
         return json.dumps(signed['wasm_params'], separators=(',', ':'))
 
-    def _draw(self, client, token, activity_id):
+    def _draw(self, client, token, snapshot, activity_id):
         count = self._lottery_count(client, activity_id)
         if count == 0:
             return None
         self._mutex(client, activity_id, token)
-        wasm_params = self._wheel_params(client, token)
-        result = self._lottery(client, '/cmpp-manage/lottery/lottery', {
-            'activityId': activity_id, 'channelNo': CHANNEL, 'referer': PAGE_KEY,
-            'manualReceive': True,
-        }, stage='幸运抽奖', writing=True,
-            headers={'wasmParams': wasm_params, 'gr-risk-p3': ''})
+        har = LOTTERY_PAGES.get(activity_id)
+        if har:
+            referer, page_key = har
+            page_url = ORIGIN + '/coc3/canvas/rightsmarket-h5-canvas/online/' + page_key + '?channelCode=' + HAR_CHANNEL
+            payload = {
+                'activityId': activity_id, 'channelNo': HAR_CHANNEL, 'referer': referer,
+                'wtAc': HAR_WT_AC, 'wtAcId': snapshot['cookie'].split('JSESSIONID=', 1)[1].split(';', 1)[0].strip(),
+                'manualReceive': True,
+            }
+        else:
+            page_url = PAGE_URL
+            payload = {'activityId': activity_id, 'channelNo': CHANNEL, 'referer': PAGE_KEY,
+                       'manualReceive': True}
+        wasm_params = self._wheel_params(client, token, page_url)
+        result = self._lottery(client, '/cmpp-manage/lottery/lottery', payload,
+                               stage='幸运抽奖', writing=True,
+                               headers={'wasmParams': wasm_params, 'gr-risk-p3': ''})
         data = result if isinstance(result, dict) else {}
-        record = data.get('lotteryRecord') if isinstance(data.get('lotteryRecord'), dict) else {}
+        serial = data.get('lotteryRecord')
+        record = serial if isinstance(serial, dict) else {}
         sales = data.get('activitySales') if isinstance(data.get('activitySales'), dict) else {}
-        if not record.get('id') and not sales:
+        if not (record.get('id') or isinstance(serial, (str, int)) or sales):
             raise DailyGiftError('抽奖接口已返回，但未获得官方中奖记录，请稍后核对。',
                                  'LOTTERY_UNCONFIRMED', 502, uncertain=True)
-        unit = str(sales.get('salesUnitId') if isinstance(sales, dict) else '')
-        name = str(sales.get('showName') or sales.get('salesUnitName') or '') if isinstance(sales, dict) else ''
+        unit = str(sales.get('salesUnitId', ''))
+        name = str(sales.get('showName') or sales.get('salesUnitName') or '') if sales else ''
         if unit in ('-1', '-2', '-3') or not name:
             outcome = '未中奖' if unit == '-1' else name or '奖品待核对'
         else:
             outcome = name
+        won = bool(sales) and unit not in ('-1', '-2', '-3') and bool(name)
+        if har and isinstance(serial, (str, int)) and won:
+            # 页面在中奖后会立即调用 receivePrize 领取该券；未中奖则调用 giveUpPrize 放弃。
+            try:
+                self._task(client, '/cmpp-manage/lottery/receivePrize', {
+                    'activityType': 3, 'channelNo': HAR_CHANNEL, 'referer': referer,
+                    'serialNumbers': [str(serial)], 'wtAc': HAR_WT_AC,
+                    'wtAcId': payload['wtAcId'],
+                }, stage='奖品领取', writing=True)
+            except DailyGiftError as error:
+                outcome += '（领取待核对：%s）' % error
+        elif har and isinstance(serial, (str, int)) and not won:
+            try:
+                self._task(client, '/cmpp-manage/lottery/giveUpPrize', {
+                    'activityType': 3, 'serialNumbers': [str(serial)],
+                }, stage='放弃奖品', writing=True)
+            except DailyGiftError:
+                pass
         after = self._lottery_count(client, activity_id)
         return '活动 %s：%s（剩余 %d 次）' % (activity_id, outcome, after)
 
     def run(self):
         messages, failed, uncertain = [], False, False
-        with self.session() as (client, token, _snapshot):
+        with self.session() as (client, token, snapshot):
             try:
                 messages.append(self._sign(client))
             except DailyGiftError as error:
@@ -261,7 +303,7 @@ class DailyGiftClient:
                 return {'state': 'failed', 'message': '；'.join(messages), 'uncertain': True}
             for activity_id in LOTTERY_IDS:
                 try:
-                    outcome = self._draw(client, token, activity_id)
+                    outcome = self._draw(client, token, snapshot, activity_id)
                     if outcome:
                         messages.append(outcome)
                 except DailyGiftError as error:

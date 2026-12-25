@@ -4,7 +4,8 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from activities.daily_gift.client import (
-    CHANNEL, DailyGiftClient, LOTTERY_IDS, PAGE_KEY, SIGN_TASK_ID,
+    CHANNEL, DailyGiftClient, HAR_CHANNEL, HAR_WT_AC, LOTTERY_IDS, LOTTERY_PAGES,
+    PAGE_KEY, SIGN_TASK_ID,
 )
 
 NOW = datetime(2026, 12, 22, 9, 0, tzinfo=timezone(timedelta(hours=8)))
@@ -122,8 +123,12 @@ class DailyGiftSession(FakeSession):
             self.counts[activity] = 0
             return {'code': '60000', 'data': {
                 'activitySales': {'salesUnitId': '1', 'showName': '100MB流量日包券'},
-                'lotteryRecord': {'id': 'record-%s' % activity},
+                'lotteryRecord': '4282220487343603714' if activity in LOTTERY_PAGES else {'id': 'record-%s' % activity},
             }}
+        if path.endswith('/lottery/receivePrize'):
+            return {'resultCode': 0, 'msg': 'success', 'data': None}
+        if path.endswith('/lottery/giveUpPrize'):
+            return {'resultCode': 0, 'msg': 'success', 'data': None}
         if path.endswith('/api/activity/checkActivityMutex'):
             return {'resultCode': 0, 'data': {'status': 0}}
         raise AssertionError('unexpected ' + method + ' ' + path)
@@ -172,6 +177,32 @@ class DailyGiftClientTests(unittest.TestCase):
         self.assertIn('今日已签到', result['message'])
         self.assertFalse(any(c[1] == BASE + '/task/accumulateSign' for c in session.calls))
         self.assertFalse(any(c[1].endswith('/lottery/lottery') for c in session.calls))
+
+    def test_har_activities_use_official_channel_and_receive_prize(self):
+        client, session = self.build(counts={18007: 1, 17765: 1})
+        with patch.object(DailyGiftClient, '_wheel_params', return_value='[]') as wheel:
+            result = client.run()
+        self.assertEqual(result['state'], 'done')
+        self.assertIn('活动 18007：100MB流量日包券（剩余 0 次）', result['message'])
+        self.assertIn('活动 17765：100MB流量日包券（剩余 0 次）', result['message'])
+        draws = [c for c in session.calls if c[1].endswith('/lottery/lottery')]
+        self.assertEqual([c[2]['json']['activityId'] for c in draws], [18007, 17765])
+        for draw in draws:
+            body = draw[2]['json']
+            self.assertEqual(body['channelNo'], HAR_CHANNEL)
+            self.assertEqual(body['wtAc'], HAR_WT_AC)
+            self.assertEqual(body['wtAcId'], 'unit')
+            self.assertEqual(body['referer'], LOTTERY_PAGES[body['activityId']][0])
+        receives = [c for c in session.calls if c[1].endswith('/lottery/receivePrize')]
+        self.assertEqual(len(receives), 2)
+        self.assertEqual(receives[0][2]['json']['serialNumbers'], ['4282220487343603714'])
+        self.assertEqual([c[2]['json']['referer'] for c in receives],
+                         [LOTTERY_PAGES[18007][0], LOTTERY_PAGES[17765][0]])
+        self.assertEqual(wheel.call_count, 2)
+
+    def test_new_year_and_weekly_ids_present(self):
+        self.assertIn(18007, LOTTERY_IDS)
+        self.assertIn(17765, LOTTERY_IDS)
 
 
 if __name__ == '__main__':

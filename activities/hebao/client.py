@@ -210,10 +210,12 @@ class HebaoClient:
         self.session_factory = session_factory or _default_session
         self.randint = randint or _random.randint
         self._logged_in = False
+        self._login_attempted = False
 
     @property
     def authorized(self):
-        return bool(self.cookie) and bool(self.sso_token)
+        # 查询只需 Cookie 里的 act_sid + BSFIT_DEVICEID；ssoToken 仅用于失效时的一次性换票。
+        return bool(self.cookie)
 
     @contextmanager
     def connect(self):
@@ -243,8 +245,8 @@ class HebaoClient:
         code = result_code(value)
         # 登录响应把标志放在顶层 body 里，其余响应在 body 子对象里
         payload = value.get('body') if isinstance(value.get('body'), dict) else {}
-        if code == LOGIN_INVALID_CODE or response.status_code in (401, 403) or payload.get('loginFlag') is False:
-            # 只允许用户主动恢复：这里不换票、不重登、不重放。
+        if code in ('MKM50251', 'PCD10001') or response.status_code in (401, 403) or payload.get('loginFlag') is False:
+            # 登录失效只允许用户主动恢复：这里不换票、不自动重登、不重放。
             raise HebaoError('和包登录态已失效，需要用户主动完成一次性授权；不会自动换票。',
                              'HEBAO_AUTH_REQUIRED', 401)
         if response.status_code != 200:
@@ -290,9 +292,16 @@ class HebaoClient:
         return self._check(response, value, writing=writing)
 
     def login(self):
-        """使用活动页 SSO 令牌登录并绑定当前活动会话（只读登录，不提交业务）。"""
+        """使用活动页 SSO 令牌登录并绑定当前活动会话（只读登录，不提交业务）。
+
+        ssoToken 是一次性短期票据（CREDTENTIAL 校验窗口约 600 秒），只在 Cookie 失效时按需使用一次。
+        """
         if not self.authorized:
             raise HebaoError(AUTHORIZATION_MISSING, 'HEBAO_AUTHORIZATION_MISSING', 409)
+        if not self.sso_token:
+            raise HebaoError('和包登录态已失效，缺少一次性 ssoToken，需要用户重新抓包授权；不会自动换票。',
+                             'HEBAO_AUTH_REQUIRED', 401)
+        self._login_attempted = True
         body = {
             'jrnNo': self.login_jrn,
             'needRegisterFlag': True,
@@ -308,10 +317,6 @@ class HebaoClient:
         self._logged_in = True
         return response
 
-    def _ensure_login(self):
-        if not self._logged_in:
-            self.login()
-
     def _call(self, activity_key, path, *, method='GET', params=None, body=None,
               writing=False, before_submit=None):
         activity = self._activity(activity_key)
@@ -319,22 +324,34 @@ class HebaoClient:
             raise HebaoError('该接口不是已核实的提交接口。', 'UNVERIFIED_WRITE_PATH', 409)
         if not writing and path not in READ_PATHS[activity_key]:
             raise HebaoError('该接口不是已核实的只读接口。', 'UNVERIFIED_READ_PATH', 409)
-        self._ensure_login()
-        if method == 'GET':
-            query = {'jrnNo': activity['jrn_no']}
-            if self.op_dfp:
-                query['opDfp'] = self.op_dfp
-            if params:
-                query.update({key: str(value) for key, value in params.items()})
-            payload = None
-        else:
-            query = None
-            payload = dict(body or {})
-            payload.setdefault('jrnNo', activity['jrn_no'])
-            if self.op_dfp:
-                payload.setdefault('opDfp', self.op_dfp)
-        return self._send(method, f"{activity['group']}/{path}", params=query, body=payload,
-                          writing=writing, before_submit=before_submit)
+
+        def send():
+            if method == 'GET':
+                query = {'jrnNo': activity['jrn_no']}
+                if self.op_dfp:
+                    query['opDfp'] = self.op_dfp
+                if params:
+                    query.update({key: str(value) for key, value in params.items()})
+                payload = None
+            else:
+                query = None
+                payload = dict(body or {})
+                payload.setdefault('jrnNo', activity['jrn_no'])
+                if self.op_dfp:
+                    payload.setdefault('opDfp', self.op_dfp)
+            return self._send(method, f"{activity['group']}/{path}", params=query, body=payload,
+                              writing=writing, before_submit=before_submit)
+
+        # Cookie 里的 act_sid + BSFIT_DEVICEID 才是查询凭据；仅当官方明确判定失效时
+        # 才用一次性 ssoToken 做一次只读恢复，且整个客户端实例最多一次，绝不自动重放提交。
+        try:
+            return send()
+        except HebaoError as error:
+            if (error.code == 'HEBAO_AUTH_REQUIRED' and not writing
+                    and self.sso_token and not self._login_attempted):
+                self.login()
+                return send()
+            raise
 
     # -------------------------------------------------------------- 只读
 

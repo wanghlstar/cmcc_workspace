@@ -102,7 +102,7 @@ class HebaoScheduler:
         if not isinstance(value, dict) or not value.get('cookie'):
             return None
         parsed = parse_authorization(value.get('cookie'), value.get('sso_token'))
-        if parsed['missing'] or not parsed['sso_token']:
+        if parsed['missing']:
             return None
         return {**value, **parsed}
 
@@ -111,8 +111,6 @@ class HebaoScheduler:
         if parsed['missing']:
             raise HebaoError('Cookie 缺少 ' + '、'.join(parsed['missing']) +
                              '，请抓 activities/v1 请求并复制完整 Cookie。', 'COOKIE_REQUIRED', 400)
-        if not parsed['sso_token']:
-            raise HebaoError('请提供活动页 URL 中的 ssoToken 参数。', 'SSO_TOKEN_REQUIRED', 400)
         data = {'cookie': parsed['cookie'], 'sso_token': parsed['sso_token'],
                 'op_dfp': parsed['op_dfp'], 'act_sid': parsed['act_sid'],
                 'login_jrn': (login_jrn or 'ACT6262').strip(), 'source': 'manual-capture'}
@@ -192,13 +190,23 @@ class HebaoScheduler:
         raise HebaoError('未找到该账号。', 'UNKNOWN_ACCOUNT', 404)
 
     def _observe(self, client):
-        """只读核对三个活动的官方状态。"""
+        """只读核对三个活动的官方状态；每个活动独立，单个活动未授权不影响其它活动。"""
         observation = {}
-        observation['sign-exchange'] = {'source': 'signExchange/index', **sign_state(client.index('sign-exchange'))}
-        observation['lead-generation'] = {'source': 'LeadGeneration/queryMyPrizeInfo',
-                                          **prize_state(client.query_my_prize_info('lead-generation'))}
-        observation['new-year-red-packet'] = {'source': 'newYearRedPacket/queryMyPrizeInfo',
-                                              **prize_state(client.query_my_prize_info('new-year-red-packet'))}
+        checks = (
+            ('sign-exchange', 'signExchange/index', lambda: sign_state(client.index('sign-exchange'))),
+            ('lead-generation', 'LeadGeneration/queryMyPrizeInfo',
+             lambda: prize_state(client.query_my_prize_info('lead-generation'))),
+            ('new-year-red-packet', 'newYearRedPacket/queryMyPrizeInfo',
+             lambda: prize_state(client.query_my_prize_info('new-year-red-packet'))),
+        )
+        for key, source, operation in checks:
+            try:
+                observation[key] = {'source': source, **operation()}
+            except HebaoError as error:
+                # 未授权/失效按「未接通」如实标注，不伪造成功，也不拖垮其它活动的查询。
+                observation[key] = {'source': source, 'known': False, 'received': False,
+                                    'login': False, 'error': error.code,
+                                    'message': '该活动未授权或登录态已失效，需重新抓包授权。'}
         return observation
 
     def _query(self, login_id, authorization):

@@ -18,6 +18,7 @@ import { getInitialPageContext, setRuntimePageContext } from '../core/meta';
 import type { PageContext } from '../core/meta';
 import { WorkspaceProviders } from '../core/providers';
 import { registerSpaNavigator } from '../core/events';
+import { makeLegacyActivityPage } from '../pages/legacy/LegacyActivityRoutes';
 import { PersistentWorkspaceShell } from './WorkspaceShell';
 
 interface SpaRouteSpec {
@@ -283,7 +284,7 @@ const SPA_ROUTES: readonly SpaRouteSpec[] = [
     feature: '',
     title: '年度通信人设',
     documentTitle: '年度通信人设 · 本地工具台',
-    loader: () => import('../entries/bill26').then((m) => ({ default: m.Bill26Page })),
+    loader: () => Promise.resolve({ default: makeLegacyActivityPage({ title: '年度通信人设', path: '/bill26' }) }),
   },
   {
     routeKey: 'canvas-lottery',
@@ -292,7 +293,7 @@ const SPA_ROUTES: readonly SpaRouteSpec[] = [
     feature: '',
     title: '画布抽奖',
     documentTitle: '画布抽奖 · 本地工具台',
-    loader: () => import('../entries/canvas-lottery').then((m) => ({ default: m.CanvasLotteryPage })),
+    loader: () => Promise.resolve({ default: makeLegacyActivityPage({ title: '画布抽奖', path: '/canvas-lottery' }) }),
   },
   {
     routeKey: 'cloud-play',
@@ -301,7 +302,7 @@ const SPA_ROUTES: readonly SpaRouteSpec[] = [
     feature: '',
     title: '移动云盘·趣玩AI与会员宠爱礼',
     documentTitle: '移动云盘·趣玩AI与会员宠爱礼 · 本地工具台',
-    loader: () => import('../entries/cloud-play').then((m) => ({ default: m.CloudPlayPage })),
+    loader: () => Promise.resolve({ default: makeLegacyActivityPage({ title: '移动云盘·趣玩AI与会员宠爱礼', path: '/cloud-play' }) }),
   },
   {
     routeKey: 'cmread-yuekan',
@@ -310,7 +311,7 @@ const SPA_ROUTES: readonly SpaRouteSpec[] = [
     feature: '',
     title: '咪咕悦看随行',
     documentTitle: '咪咕悦看随行 · 本地工具台',
-    loader: () => import('../entries/cmread-yuekan').then((m) => ({ default: m.CmreadYuekanPage })),
+    loader: () => Promise.resolve({ default: makeLegacyActivityPage({ title: '咪咕悦看随行', path: '/cmread-yuekan' }) }),
   },
   {
     routeKey: 'guandan',
@@ -319,7 +320,7 @@ const SPA_ROUTES: readonly SpaRouteSpec[] = [
     feature: '',
     title: '全民掼蛋挑战赛',
     documentTitle: '全民掼蛋挑战赛 · 本地工具台',
-    loader: () => import('../entries/guandan').then((m) => ({ default: m.GuandanPage })),
+    loader: () => Promise.resolve({ default: makeLegacyActivityPage({ title: '全民掼蛋挑战赛', path: '/guandan' }) }),
   },
   {
     routeKey: 'hebao',
@@ -328,7 +329,7 @@ const SPA_ROUTES: readonly SpaRouteSpec[] = [
     feature: '',
     title: '和包活动',
     documentTitle: '和包活动 · 本地工具台',
-    loader: () => import('../entries/hebao').then((m) => ({ default: m.HebaoPage })),
+    loader: () => Promise.resolve({ default: makeLegacyActivityPage({ title: '和包活动', path: '/hebao' }) }),
   },
   {
     routeKey: 'hotline-week',
@@ -337,7 +338,7 @@ const SPA_ROUTES: readonly SpaRouteSpec[] = [
     feature: '',
     title: '热线七日礼',
     documentTitle: '热线七日礼 · 本地工具台',
-    loader: () => import('../entries/hotline-week').then((m) => ({ default: m.HotlineWeekPage })),
+    loader: () => Promise.resolve({ default: makeLegacyActivityPage({ title: '热线七日礼', path: '/hotline-week' }) }),
   },
   {
     routeKey: 'migu-video',
@@ -346,7 +347,7 @@ const SPA_ROUTES: readonly SpaRouteSpec[] = [
     feature: '',
     title: '咪咕视频冰雪绽FUN',
     documentTitle: '咪咕视频冰雪绽FUN · 本地工具台',
-    loader: () => import('../entries/migu-video').then((m) => ({ default: m.MiguVideoPage })),
+    loader: () => Promise.resolve({ default: makeLegacyActivityPage({ title: '咪咕视频冰雪绽FUN', path: '/migu-video' }) }),
   },
   {
     routeKey: 'qwhd-gifts',
@@ -355,7 +356,7 @@ const SPA_ROUTES: readonly SpaRouteSpec[] = [
     feature: '',
     title: 'QWHD 活动好礼',
     documentTitle: 'QWHD 活动好礼 · 本地工具台',
-    loader: () => import('../entries/qwhd-gifts').then((m) => ({ default: m.QwhdGiftsPage })),
+    loader: () => Promise.resolve({ default: makeLegacyActivityPage({ title: 'QWHD 活动好礼', path: '/qwhd-gifts' }) }),
   },
 ];
 

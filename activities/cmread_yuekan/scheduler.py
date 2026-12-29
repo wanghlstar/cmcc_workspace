@@ -11,10 +11,10 @@ from .client import (COUPON_ARRIVAL_NOTE, MANUAL_VERIFICATION_NOTE, PLUGINS, RES
                      CmreadError, clean_message, parse_plugin)
 
 SCOPE = 'cmread-yuekan'
-SESSION_SCOPE = 'session'
+SESSION_SCOPE = 'cmread-yuekan:session'
 KINDS = ('query', 'claim')
 MAX_CLAIMS = 60
-DEFAULT_SETTINGS = {'enabled': False, 'time': '09:05'}
+DEFAULT_SETTINGS = {'enabled': True, 'time': '09:05'}
 
 
 def _key(login_id, plugin_id):

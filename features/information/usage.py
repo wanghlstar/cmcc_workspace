@@ -102,7 +102,65 @@ def _item(row, *, name, scope='', total='totalRes', used='usedRes', remaining='r
             'unlimited': unlimited, 'used_only': used_only and not unlimited, 'children': []}
 
 
+FLOW_LIMITED_PLAN = re.compile(r'日包|天包|周末|小时|周包|闲时|快餐')
+
+
+def _flow_dead(row, now_text):
+    flag = str(row.get('expireFlag') if row.get('expireFlag') is not None else '')
+    if flag not in ('', '0', '00'):
+        return True
+    expire = _text(row.get('expireDate'))
+    return bool(expire and expire < now_text)
+
+
+def _flow_dry(row):
+    total = _number(row.get('totalRes'))
+    used = _number(row.get('usedRes'))
+    remaining = _number(row.get('remainRes'))
+    if remaining is not None and Decimal(remaining) <= 0:
+        if (total is not None and Decimal(total) > 0) or (used is not None and Decimal(used) > 0):
+            return True
+    return (total is not None and Decimal(total) > 0
+            and used is not None and Decimal(used) >= Decimal(total))
+
+
+def _visible_flow_plans(rows, type_code, now):
+    now_text = now.strftime('%Y-%m-%d %H:%M:%S')
+    visible = []
+    for plan in rows:
+        if _flow_dead(plan, now_text):
+            continue
+        children = _rows(plan, 'flowInfoRes')
+        if children:
+            kept = [child for child in children
+                    if not _flow_dead(child, now_text)
+                    and not (type_code == '2' and _flow_dry(child))]
+            if not kept:
+                continue
+            if len(kept) != len(children):
+                plan = {**plan, 'flowInfoRes': kept}
+        elif type_code == '2' and _flow_dry(plan):
+            continue
+        visible.append(plan)
+    return visible
+
+
+def _flow_plan_order(plan):
+    """Official flow deduction order: time-limited tier first, then real expiry."""
+    name = _text(plan.get('planName'))
+    carryover = '结转' in name or any(
+        '结转' in _text(child.get('flowName')) or str(child.get('flowContinueFlag')) == '0'
+        for child in _rows(plan, 'flowInfoRes'))
+    return (FLOW_LIMITED_PLAN.search(name) is None,
+            _text(plan.get('expireDate')) or '9999',
+            0 if carryover else 1,
+            _text(plan.get('validDate')) or '',
+            name)
+
+
 def _plans(rows, resource_key, resource_name, scope):
+    if resource_key == 'flowInfoRes':
+        rows = sorted(rows, key=_flow_plan_order)
     result = []
     for plan in rows:
         # The App's 20085 type-02 flow detail displays usage against a speed threshold, with no allowance.
@@ -220,7 +278,10 @@ def normalize_usage(body, plans, country, now, *, share=None, phone=None):
                                     item[field] = format(Decimal(item[field])*1024, 'f')
                         item['unit'] = 'MB'
             overview.append(item)
-            items = _plans(_rows(summary, detail_key), resource_key, resource_name, scope)
+            detail_rows = _rows(summary, detail_key)
+            if kind == 'flow':
+                detail_rows = _visible_flow_plans(detail_rows, type_code, now)
+            items = _plans(detail_rows, resource_key, resource_name, scope)
             if type_code == '0':
                 items.extend(_overage(overage, scope+' / 套餐外'))
             if items:

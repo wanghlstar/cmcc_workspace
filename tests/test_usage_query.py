@@ -429,6 +429,62 @@ class UsageQueryTests(unittest.TestCase):
                     self.assertEqual(result['unavailable_queries'], [])
                     self.assertTrue(any(code in note for note in result['notes']))
 
+    def test_flow_details_follow_deduction_order_and_keep_every_grant_separate(self):
+        body = {'newPlanRemainQryRes': {'planRemianFlowListRes': {'limitType': '01', 'planRemianFlowRes': [
+            {'flowtype': '0', 'planRemianFlowInfoRes': [
+                {'planID': 'M', 'planName': '全家享99元套餐20GB流量', 'validDate': '2026-11-01 00:00:00',
+                 'expireDate': '2029-11-01 00:00:00', 'flowInfoRes': [
+                     {'flowName': '通用流量', 'unit': '04', 'totalRes': '20', 'usedRes': '1', 'remainRes': '19'}]},
+                {'planID': 'B', 'planName': '5元5G7天包(20261125-20261202)', 'validDate': '2026-11-25 14:34:05',
+                 'expireDate': '2026-12-02 00:00:00', 'flowInfoRes': [
+                     {'flowName': '通用流量', 'unit': '04', 'totalRes': '5', 'usedRes': '1', 'remainRes': '4'}]},
+                {'planID': 'A', 'planName': '统一营销流量月包-3GB', 'validDate': '2026-11-16 21:20:43',
+                 'expireDate': '2026-12-01 00:00:00', 'flowInfoRes': [
+                     {'flowName': '上月结转', 'unit': '04', 'totalRes': '3', 'usedRes': '0', 'remainRes': '3',
+                      'flowContinueFlag': '0'}]},
+                {'planID': 'C', 'planName': '1元10GB周末流量包（全国）(20261128-20261130)',
+                 'validDate': '2026-11-28 00:00:00', 'expireDate': '2026-11-30 00:00:00', 'flowInfoRes': [
+                     {'flowName': '通用流量', 'unit': '04', 'totalRes': '10', 'usedRes': '0', 'remainRes': '10'}]},
+                {'planID': 'D', 'planName': '统一营销流量日包-100MB', 'validDate': '2026-11-28 14:18:42',
+                 'expireDate': '2026-11-29 14:18:42', 'flowInfoRes': [
+                     {'flowName': '通用流量', 'unit': '03', 'totalRes': '100', 'usedRes': '10', 'remainRes': '90'}]},
+                {'planID': 'D', 'planName': '统一营销流量日包-100MB', 'validDate': '2026-11-28 19:15:27',
+                 'expireDate': '2026-11-29 19:15:27', 'flowInfoRes': [
+                     {'flowName': '通用流量', 'unit': '03', 'totalRes': '100', 'usedRes': '20', 'remainRes': '80'}]},
+            ]}]}}}
+        groups = normalize_usage(body, {}, {}, NOW)['groups']
+        names = [item['name'] for item in groups[0]['items']]
+        self.assertEqual(names, [
+            '统一营销流量日包-100MB', '统一营销流量日包-100MB', '1元10GB周末流量包（全国）(20261128-20261130)',
+            '5元5G7天包(20261125-20261202)', '统一营销流量月包-3GB', '全家享99元套餐20GB流量'])
+
+    def test_expired_and_used_up_other_flow_packages_are_filtered(self):
+        def plan(name, flag, expire, total, used, remain):
+            return {'planName': name, 'planID': name, 'expireFlag': flag,
+                    'validDate': '2026-11-01 00:00:00', 'expireDate': expire,
+                    'flowInfoRes': [{'flowName': name, 'unit': '04', 'totalRes': total,
+                                     'usedRes': used, 'remainRes': remain}]}
+        body = {'newPlanRemainQryRes': {'planRemianFlowListRes': {'limitType': '01', 'planRemianFlowRes': [
+            {'flowtype': '0', 'planRemianFlowInfoRes': [
+                plan('通用失效', '1', '2026-12-31 00:00:00', '10', '1', '9'),
+                plan('通用过期', '0', '2026-10-31 00:00:00', '10', '1', '9'),
+                plan('通用有效', '0', '2026-12-31 00:00:00', '10', '1', '9'),
+            ]},
+            {'flowtype': '2', 'planRemianFlowInfoRes': [
+                plan('其他失效', '1', '2026-12-31 00:00:00', '10', '1', '9'),
+                plan('其他用尽', '0', '2026-12-31 00:00:00', '10', '10', '0'),
+                plan('其他有效', '0', '2026-12-31 00:00:00', '10', '1', '9'),
+            ]},
+        ]}}}
+        groups = normalize_usage(body, {}, {}, NOW)['groups']
+        names = {item['name'] for group in groups for item in group['items']}
+        self.assertIn('通用有效', names)
+        self.assertNotIn('通用失效', names)
+        self.assertNotIn('通用过期', names)
+        self.assertIn('其他有效', names)
+        self.assertNotIn('其他失效', names)
+        self.assertNotIn('其他用尽', names)
+
     def test_cookie_rotation_returns_to_shared_storage_without_relogin(self):
         accept = Mock(); service, flow, _ = self.make_service(accept_credentials=accept)
         flow.cookie = 'JSESSIONID=rotated'

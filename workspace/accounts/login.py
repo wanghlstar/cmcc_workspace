@@ -46,7 +46,7 @@ APP_CLIENT_APK_BYTES = 230290259
 SEND_SMS_PATH = "/biz-orange/LN/uamrandcode/sendMsgLoginNew"
 LOGIN_PATH = "/biz-orange/LN/uamsmscode/login"
 INIT_PATH = "/biz-orange/DN/init/startInit"
-AUTO_LOGIN_PATH = "/biz-orange/LN/uamrandcodelogin/autoLogin"
+AUTO_LOGIN_PATH = "/biz-orange/LN/uamonekeylogin/autoLogin"
 # 手机设备档案里可覆盖外层信封的字段：同一台手机的固定指纹，官方按这些认设备
 DEVICE_ENVELOPE_KEYS = ('ak', 'cid', 'ctid', 'cv', 'en', 'imei', 'nt', 'sb', 'sn', 'sp', 'st', 'sv', 'tel', 'xc', 'prov', 'city')
 REFRESH_PATH = "/biz-orange/DN/refreshSession"
@@ -64,6 +64,11 @@ SESSION_DEAD_CODES = ('410000', '420000', '210000', '213245')
 # 每轮维护都撞一次只会加重风控。到期后再试，成功后自然解除。
 RESIGN_BLOCK_SECONDS = 6 * 3600
 _RESIGN_BLOCKED: dict[str, float] = {}
+# 现签命中官方风控码后静默一段时间：继续重试只会把封控窗口拖长。
+RISK_SILENCE_SECONDS = {
+    '233031': 600, '214100': 2 * 3600, '214103': 24 * 3600, '213245': 2 * 3600,
+}
+_RISK_SILENCE: dict[str, tuple[float, str]] = {}
 # 官方返回码的处置提示（只放通用建议，不含任何账号信息）
 DEAD_CODE_HINTS = {
     '420000': '该号码正在另一台设备（通常是手机 App）登录，官方拒绝签发新会话；'
@@ -332,6 +337,11 @@ class AppLoginSession:
         """用已有设备身份现签一张新会话：不发送短信，也不新建官方设备。"""
         if not self.phone or self.xk in ('null', '', None):
             raise AppCredentialError('该账号缺少设备身份，请先导入手机设备档案。', login_required=True)
+        silence = _RISK_SILENCE.get(self.phone)
+        if silence and silence[0] > time.time():
+            code = silence[1]
+            raise AppLoginError(f'官方登录风控静默中（{code}），请稍后再试。', code=code,
+                                retry_after=ceil(silence[0] - time.time()))
         cached = _AUTO_LOGIN_CACHE.get(self.phone)
         if cached and time.time() - cached[0] < AUTO_LOGIN_REUSE_SECONDS:
             self.cookie = cached[1]
@@ -344,8 +354,11 @@ class AppLoginSession:
                 'channelId':'1', 'sendSmsFlag':'0',
             })
             self.require_success(value, '续期')
-        except AppLoginError:
+        except AppLoginError as error:
             self.cookie = previous
+            code = str(getattr(error, 'code', ''))
+            if code in RISK_SILENCE_SECONDS:
+                _RISK_SILENCE[self.phone] = (time.time() + RISK_SILENCE_SECONDS[code], code)
             raise
         if 'JSESSIONID=' not in self.cookie:
             self.cookie = previous

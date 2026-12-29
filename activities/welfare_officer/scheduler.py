@@ -1,4 +1,4 @@
-"""灵犀福利官每日任务：自动完成当日打卡并领取 0.5 元话费兑换券。"""
+"""灵犀福利官每日任务：自动完成当日打卡并按周累计 3/5/7 次领取话费兑换券。"""
 from __future__ import annotations
 
 from copy import deepcopy

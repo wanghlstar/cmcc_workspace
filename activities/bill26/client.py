@@ -39,6 +39,8 @@ LOGIN_PATH = re.compile(r"var\s+loginPath\s*=\s*['\"]([^'\"]+)['\"]")
 PHONE = re.compile(r'1[3-9]\d{9}')
 REPORT_ID = re.compile(r'^[A-Za-z0-9]{8}$')
 INELIGIBLE_WORDS = ('不符合', '不满足', '无资格', '没有资格', '未满足', '不在活动', '非活动用户')
+DRAW_EXHAUSTED_WORDS = ('NO_TICKET', '抽奖券不足', '次数不足', '次数已用完', '机会已用完',
+                        '机会已用尽', '已抽过', '已参与', '无抽奖机会', '没有机会', '明天再来')
 _KEY_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789'
 
 
@@ -360,6 +362,8 @@ class Bill26Client:
         try:
             yield self
         finally:
+            if session is not None:
+                session.close()
             self.session = self.snapshot = None
 
     # ------------------------------------------------------------ 请求
@@ -369,6 +373,14 @@ class Bill26Client:
         """官方前端一律 "0" === String(code)；success 字段与 SUCCESS / 200 都不作为成功依据。"""
         return isinstance(value, dict) and str(value.get('code')) in SUCCESS_CODES
 
+    @staticmethod
+    def _draw_exhausted(value):
+        """官方无抽奖次数时可能回 41601 / NO_TICKET / 抽奖券不足，应按当日已完成处理。"""
+        if not isinstance(value, dict):
+            return False
+        text = ' '.join(str(value.get(key) or '') for key in ('msg', 'message', 'reason'))
+        return str(value.get('code') or '') == '41601' or any(word in text for word in DRAW_EXHAUSTED_WORDS)
+
     def _recover(self):
         """只读请求允许恢复一次会话；只复用同一份共享凭据，不刷新共享 APP 身份。"""
         if self.credential_cache is None or self.snapshot is None:
@@ -376,7 +388,10 @@ class Bill26Client:
         try:
             if getattr(self.session, '_credential_binding', None):
                 self.credential_cache.invalidate(self.session)
+            old = self.session
             self.session = self._open(self.snapshot)
+            if old is not None:
+                old.close()
             return True
         except Bill26Error:
             return False
@@ -442,6 +457,12 @@ class Bill26Client:
             if code == 'Cancel':
                 message = '官方取消了重复请求（同一接口 1.5 秒内去重），未提交，请稍后重试。'
                 code = 'REQUEST_CANCELLED'
+            elif endpoint == 'draw' and self._draw_exhausted(value):
+                error = Bill26Error('今日抽奖机会已用完或抽奖券不足，未消耗新的抽奖券。',
+                                    'NO_TICKETS', 409)
+                error.definitive_rejection = writing
+                error.operation = endpoint
+                raise error
             elif any(word in message for word in INELIGIBLE_WORDS):
                 code, status = 'INELIGIBLE', 403
             error = Bill26Error(message, code, status)

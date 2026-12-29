@@ -18,6 +18,7 @@ class RefreshProtocolTests(unittest.TestCase):
     def setUp(self):
         from workspace.accounts import login as login_module
         login_module._RESIGN_BLOCKED.clear()
+        login_module._RISK_SILENCE.clear()
 
     def flow(self, **kwargs):
         return AppLoginSession(cookie='JSESSIONID=old; UID=u; ticketID=t; SessionType=1',

@@ -205,11 +205,15 @@
       .then(function (data) {
         state.accounts = data.accounts || [];
         state.campaign = data.campaign || {};
+        var settings = data.settings || {};
+        $('b26-enabled').checked = settings.enabled !== false;
+        $('b26-auto-draw').checked = settings.auto_draw !== false;
+        $('b26-time').value = settings.time || '09:30';
         $('b26-period').textContent = '活动至 ' + text(state.campaign.end_at) +
           '（开始时间未核实）';
         $('b26-sync').textContent = '北京时间 ' + text(data.server_time);
         if (data.warning) { show($('b26-warning'), data.warning); } else { hide($('b26-warning')); }
-        $('b26-summary').textContent = '点击“查询官方状态”发起只读请求；写操作需二次确认。';
+        $('b26-summary').textContent = '后台默认自动查询、答题与抽奖；手动提交先核对官方状态。';
         render();
         if (state.selected) { select(state.selected); }
       });
@@ -239,6 +243,14 @@
   }
 
   $('b26-refresh').addEventListener('click', function () { load(); });
+  $('b26-save-settings').addEventListener('click', function () {
+    post('/api/bill26/settings', {
+      enabled: $('b26-enabled').checked,
+      auto_draw: $('b26-auto-draw').checked,
+      time: $('b26-time').value
+    }).then(function (data) { feedback(data.message || '设置已保存。'); return load(); })
+      .catch(function (error) { feedback(error.message, true); });
+  });
   $('b26-answer').addEventListener('click', function () {
     if (!state.qid || !state.answer) { feedback('请先选择答案。', true); return; }
     submit('/api/bill26/answer', { qid: state.qid, answer: state.answer },

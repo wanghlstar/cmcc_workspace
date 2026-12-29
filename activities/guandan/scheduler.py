@@ -55,7 +55,11 @@ class GuandanScheduler:
                             not isinstance(saved.get(key), dict)
                             for key in ('settings', 'campaign', 'observations', 'records', 'pending', 'route_tags')):
                         raise ValueError('全民掼蛋挑战赛记录格式无效，已保留原数据。')
-                    self.data = saved
+                    self.data = {
+                        **saved,
+                        'settings': {**DEFAULT_SETTINGS, **saved['settings']},
+                        'campaign': {**DEFAULT_CAMPAIGN, **saved['campaign']},
+                    }
             except (LoginStorageError, ValueError) as error:
                 self.load_error = self.warning = str(error)
 
@@ -195,16 +199,15 @@ class GuandanScheduler:
             raise
         with self.lock:
             updated = deepcopy(self.data)
-            updated['pending'].pop(login_id, None)
-            records = updated['records'].get(login_id) or []
-            name = ''
-            if isinstance(result, dict):
-                name = str(result.get('prizeName') or result.get('name') or '')
-            records.insert(0, {'name': name or '官方已受理', 'status': '官方已确认',
-                               'received_at': self.now().isoformat()})
-            updated['records'][login_id] = records[:100]
+            # 官方成功回执形态尚未实测：提交返回只证明已受理，不能据此伪造中奖记录；
+            # 保留意图，等用户刷新 queryWinRecord 核对后再清除 pending。
+            updated['observations'][login_id] = {
+                **(updated['observations'].get(login_id) or {}),
+                'last_draw': {'component_id': component_id, 'prize_code': prize_code,
+                              'result': result, 'at': self.now().isoformat()},
+            }
             self._commit(updated)
-        return {'message': '抽奖已提交，请刷新查看官方结果。', 'result': result}
+        return {'message': '抽奖已提交，结果尚未核实，请刷新查看官方中奖记录。', 'result': result}
 
     # ---------------------------------------------------------------- 后台
 
@@ -242,6 +245,9 @@ class GuandanScheduler:
             due = self.data.get('config_check_after')
             if due and self.now() < datetime.fromisoformat(due):
                 return
+            enabled, refresh_time = self.data['settings'].get('enabled', True), self.data['settings'].get('refresh_time', '09:00')
+        if not enabled or self.now().strftime('%H:%M') < refresh_time:
+            return
         login_id = next((account['id'] for account in self.accounts()
                          if account.get('status') == 'active'), None)
         if login_id is None:

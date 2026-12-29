@@ -85,6 +85,41 @@ BUILTIN_CLEANUP = {
         'storage_prefixes': (),
         'credential_scopes': (),
     },
+    'bill26': {
+        'storage_keys': ('bill26',),
+        'storage_prefixes': (),
+        'credential_scopes': ('bill26',),
+    },
+    'canvas-lottery': {
+        'storage_keys': ('canvas-lottery',),
+        'storage_prefixes': (),
+        'credential_scopes': ('rights-market:canvas-lottery',),
+    },
+    'cloud-play': {
+        'storage_keys': ('cloud-play',),
+        'storage_prefixes': (),
+        'credential_scopes': (),
+    },
+    'cmread-yuekan': {
+        'storage_keys': ('cmread-yuekan',),
+        'storage_prefixes': (),
+        'credential_scopes': ('cmread-yuekan:session',),
+    },
+    'hebao': {
+        'storage_keys': ('hebao',),
+        'storage_prefixes': (),
+        'credential_scopes': ('hebao',),
+    },
+    'migu-video': {
+        'storage_keys': ('migu-video',),
+        'storage_prefixes': (),
+        'credential_scopes': (),
+    },
+    'qwhd-gifts': {
+        'storage_keys': ('qwhd-gifts',),
+        'storage_prefixes': (),
+        'credential_scopes': ('qwhd-gifts',),
+    },
 }
 
 
@@ -295,7 +330,7 @@ class PlatformManager:
                                    temporary=manifest.temporary, platform=entry)
             scheduler = entry['controller'].scheduler
             self.features.bind_scheduler(manifest.id, scheduler,
-                background=tuple(name for name in ('tick','run','_enqueue','login_restored','logged_in') if callable(getattr(scheduler, name, None))),
+                background=tuple(name for name in ('tick','run','_enqueue','login_restored','logged_in','_auto_tick','_tick') if callable(getattr(scheduler, name, None))),
                 workers=tuple(name for name in ('_work','_perform','_refresh','_prepare','_run_survey') if callable(getattr(scheduler, name, None))))
 
     def _routes(self):

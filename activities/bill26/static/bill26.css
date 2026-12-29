@@ -23,3 +23,5 @@
 .b26-list{margin:8px 0;font-size:13px;color:var(--ws-text)}
 .b26-list div{padding:2px 0}
 .b26-unverified ul{margin:8px 0 0;padding-left:18px;font-size:13px;color:var(--ws-text)}
+.b26-settings{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;font-size:13px}
+.b26-settings label{display:flex;gap:6px;align-items:center}

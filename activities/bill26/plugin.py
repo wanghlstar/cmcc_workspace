@@ -66,6 +66,10 @@ def register(app, credentials, accounts, storage):
     def status():
         return jsonify(controller.scheduler.status())
 
+    @blueprint.post('/api/bill26/settings')
+    def settings():
+        return jsonify(controller.scheduler.update_settings(_payload()))
+
     @blueprint.post('/api/bill26/refresh')
     def refresh():
         payload = _payload()

@@ -1,4 +1,4 @@
-"""2026 年度通信人设（act-bill26）调度：只读查询 + 需用户确认的答题 / 组队 / 抽奖。
+"""2026 年度通信人设（act-bill26）调度：自动查询 / 答题 / 抽奖 + 结果核对。
 
 约定：
 - 页面装载：查询时按官方进入页面的口径，把 prepare（报告 + 全部题目 + 券数）与 entry / rewardList
@@ -7,14 +7,18 @@
   题目沿用上次页面装载的结果，写操作不再重复调用 prepare。
 - 写操作先落盘意图（pending），提交后回查官方状态；结果不确定时保留 pending，绝不自动重放。
 - 官方判定不符合资格或限流时，当天不再自动重复查询（用户显式 recheck 属于主动重试）。
+- 后台自动流程默认开启：按时间配置对所有有效账号执行查询 → 答题 → 抽奖；每日每账号有界，
+  官方未授权、待核实、当日已封禁或结果不确定时停在该账号，不重复提交。
 """
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import datetime
+import re
 import time
-from threading import RLock
+from threading import Event, RLock, Thread
 
 from workspace.accounts.storage import LoginStorageError
+from workspace.feature_runtime import feature_running
 
 from .client import (ACTIVITY, Bill26Client, Bill26Error, ENTRY, PAGE, SCOPE, clean_message,
                      parse_entry, parse_match_list, parse_match_state, parse_prepare, parse_prizes)
@@ -31,6 +35,9 @@ CAMPAIGN = {
     'rewards_note': '9 万份话费券（5 元档为主）+ 流量券 + 手机 / 蓝牙耳机；抽奖券来源＝答题 + 组队。',
 }
 OPERATIONS = ('refresh', 'answer', 'match', 'ack', 'draw')
+DEFAULT_SETTINGS = {'enabled': True, 'time': '09:30', 'auto_draw': True}
+MAX_AUTO_STEPS = 20
+_TIME = re.compile(r'(?:[01]\d|2[0-3]):[0-5]\d')
 UNVERIFIED = (
     '活动开始时间未核实',
     'prepare 响应结构未实测：报告 fields、quiz.questions / answeredCount / correctCount、ticketCount 的实际字段以官方为准，解析不到就留空',
@@ -42,6 +49,7 @@ UNVERIFIED = (
     'authReport / openReport 是否为答题前置未确认（官方前端失败即忽略，本包不调用）',
     'rewardList 实测为全站中奖公示（含 provinceCode/prizeInfo/phoneMask），不是本人奖励列表',
     '实物奖品收件信息与卡券兑换接口在官方 bundle 内不存在，保持未接通',
+    '自动答题按官方题目顺序逐题提交（无题库时选第一选项）；官方前端答错也发抽奖券/奖品，但不保证每题必对',
 )
 
 
@@ -95,6 +103,18 @@ def _answered_count(observation):
     return count if isinstance(count, int) else None
 
 
+def _settings_value(payload):
+    if not isinstance(payload, dict):
+        raise Bill26Error('设置格式无效。', 'INVALID_SETTINGS', 400)
+    enabled = payload.get('enabled', True)
+    auto_draw = payload.get('auto_draw', True)
+    time_text = payload.get('time', DEFAULT_SETTINGS['time'])
+    if (type(enabled) is not bool or type(auto_draw) is not bool
+            or not isinstance(time_text, str) or not _TIME.fullmatch(time_text)):
+        raise Bill26Error('请填写 HH:MM 格式的时间与开关。', 'INVALID_SETTINGS', 400)
+    return {'enabled': enabled, 'time': time_text, 'auto_draw': auto_draw}
+
+
 class Bill26Scheduler:
     def __init__(self, accounts, credentials, storage, *, cache=None, now=None, client_factory=None,
                  risk_factory=None):
@@ -106,7 +126,11 @@ class Bill26Scheduler:
         self.lock = RLock()
         self.running = set()
         self.warning = self.load_error = ''
-        self.data = {'accounts': {}, 'updated_at': 0}
+        self.stop_event = Event()
+        self.wake = Event()
+        self.thread = None
+        self.restored = set()
+        self.data = {'accounts': {}, 'settings': dict(DEFAULT_SETTINGS), 'updated_at': 0}
         if storage is not None:
             try:
                 saved = storage.load_activity_data(SCOPE)
@@ -114,8 +138,13 @@ class Bill26Scheduler:
                     if not isinstance(saved, dict) or not isinstance(saved.get('accounts'), dict):
                         raise ValueError('年度通信人设记录格式无效，已保留原数据。')
                     self.data = {'accounts': deepcopy(saved['accounts']),
+                                 'settings': {**DEFAULT_SETTINGS, **(saved.get('settings') or {})},
                                  'updated_at': saved.get('updated_at') if isinstance(saved.get('updated_at'),
                                                                                     (int, float)) else 0}
+                    try:
+                        self.data['settings'] = _settings_value(self.data['settings'])
+                    except (Bill26Error, TypeError, ValueError):
+                        self.data['settings'] = dict(DEFAULT_SETTINGS)
             except (LoginStorageError, ValueError) as error:
                 self.load_error = self.warning = str(error)
 
@@ -163,6 +192,7 @@ class Bill26Scheduler:
             for account in self._accounts():
                 login_id = account.get('id')
                 record = data['accounts'].get(login_id) or {}
+                auto = record.get('auto') or {}
                 rows.append({
                     'id': login_id,
                     'name': account.get('name') or '',
@@ -171,11 +201,23 @@ class Bill26Scheduler:
                     'observation': record.get('observation'),
                     'pending': record.get('pending'),
                     'blocked': record.get('blocked'),
+                    'auto': auto if isinstance(auto, dict) else {},
                     'history': (record.get('history') or [])[-5:],
                     'running': login_id in self.running,
                 })
-        return {'accounts': rows, 'campaign': self.metadata(), 'warning': self.warning,
+        return {'accounts': rows, 'campaign': self.metadata(), 'settings': dict(data['settings']),
+                'warning': self.warning,
                 'server_time': self.now().isoformat()}
+
+    def settings(self):
+        with self.lock:
+            return dict(self.data['settings'])
+
+    def update_settings(self, payload):
+        settings = _settings_value(payload)
+        self._change(lambda data: data.__setitem__('settings', settings))
+        self.wake.set()
+        return {'message': '自动设置已保存，应用于所有有效账号。', 'settings': settings}
 
     def busy_login(self, login_id):
         with self.lock:
@@ -186,12 +228,117 @@ class Bill26Scheduler:
             if login_id in self.running:
                 raise Bill26Error('该账号正在处理，请稍候再退出。', 'ACCOUNT_BUSY', 409)
             self._change(lambda data: data['accounts'].pop(login_id, None))
+            self.restored.discard(login_id)
+
+    def login_restored(self, login_id):
+        with self.lock:
+            self.restored.add(login_id)
+        self.wake.set()
 
     def start(self):
-        pass
+        if self.thread is not None:
+            return
+        self.stop_event.clear()
+        self.thread = Thread(target=self._loop, daemon=True, name='bill26-auto')
+        self.thread.start()
 
     def shutdown(self, wait=True):
-        pass
+        self.stop_event.set()
+        self.wake.set()
+        thread, self.thread = self.thread, None
+        if thread is not None and wait:
+            thread.join(timeout=3)
+
+    def _loop(self):
+        while not self.stop_event.is_set():
+            self.wake.clear()
+            try:
+                self._auto_tick()
+            except Exception as error:  # noqa: BLE001 - 后台任务不因单次异常退出
+                self.warning = clean_message(error)
+            if self.stop_event.is_set():
+                break
+            self.wake.wait(30)
+
+    def _auto_tick(self):
+        settings = self.settings()
+        now = self.now()
+        day = now.strftime('%Y-%m-%d')
+        if not settings['enabled'] or now.strftime('%H:%M') < settings['time']:
+            return
+        if self.metadata()['ended'] or not feature_running() or not getattr(self, 'feature_enabled', lambda: True)():
+            return
+        for account in self._accounts():
+            login_id = account.get('id')
+            if account.get('status') != 'active' or login_id in self.running:
+                continue
+            with self.lock:
+                record = self.data['accounts'].get(login_id) or {}
+                auto = record.get('auto') or {}
+                restored = login_id in self.restored
+                self.restored.discard(login_id)
+                if (isinstance(record.get('pending'), dict)
+                        or (record.get('blocked') or {}).get('day') == day):
+                    continue
+                if auto.get('day') == day and not restored:
+                    continue
+            self._change(lambda data, login_id=login_id, day=day: self._record(
+                data, login_id).__setitem__('auto', {'day': day, 'tried_at': time.time()}))
+            try:
+                self._auto_account(login_id, settings)
+            except Bill26Error as error:
+                self.warning = clean_message(error)
+            except Exception as error:  # noqa: BLE001
+                self.warning = clean_message(error)
+
+    def _auto_account(self, login_id, settings):
+        """自动流程：一次会话内查询 → 逐题答题 → 抽奖，全程复用同一份有效凭据。"""
+        with self.lock:
+            if login_id in self.running:
+                return
+            self.running.add(login_id)
+        try:
+            self._auto_account_inner(login_id, settings)
+        finally:
+            self._release(login_id)
+
+    def _auto_account_inner(self, login_id, settings):
+        client = self._client(login_id)
+        with client.connect():
+            result = self._load(login_id, client=client)
+            if result.get('status') != 'checked':
+                return
+            observation = result['observation']
+            if not observation['user']['authorized']:
+                return
+            prepared = observation.get('prepare')
+            answered = set()
+            for _ in range(MAX_AUTO_STEPS):
+                questions = (prepared or {}).get('questions') or []
+                question = next((row for row in questions if row.get('answered') is not True
+                                 and row['qid'] not in answered), None)
+                if question is not None:
+                    answer = question['options'][0]['value'] if question['options'] else ''
+                    if not answer:
+                        return
+                    outcome = self.answer(login_id, question['qid'], answer, confirmed=True,
+                                          client=client, prepare=prepared)
+                    if outcome.get('status') == 'submitted':
+                        answered.add(question['qid'])
+                        continue
+                    return
+                if not settings['auto_draw']:
+                    return
+                tickets = observation['entry']['tickets']
+                if tickets is None:
+                    tickets = (observation.get('prepare') or {}).get('tickets')
+                if not isinstance(tickets, int) or tickets <= 0 or observation['entry']['can_draw'] is False:
+                    return
+                outcome = self.draw(login_id, confirmed=True, client=client)
+                if outcome.get('status') == 'submitted' and outcome.get('result', {}).get('won') is not True:
+                    observation = outcome['observation']
+                    continue
+                return
 
     # ---------------------------------------------------------------- 内部
 
@@ -209,9 +356,9 @@ class Bill26Scheduler:
             raise Bill26Error('账号尚未就绪，请先在账号管理恢复登录。', 'APP_LOGIN_REQUIRED', 401)
         return account
 
-    def _begin(self, login_id, *, allow_pending=False):
+    def _begin(self, login_id, *, allow_pending=False, skip_running=False):
         with self.lock:
-            if login_id in self.running:
+            if not skip_running and login_id in self.running:
                 raise Bill26Error('该账号正在处理，请稍候。', 'ACCOUNT_BUSY', 409)
             record = self.data['accounts'].get(login_id) or {}
             if not allow_pending and isinstance(record.get('pending'), dict):
@@ -321,6 +468,8 @@ class Bill26Scheduler:
                     'message': '提交结果不确定，请先刷新查询官方状态；不会自动重试。'}
         self._clear_pending(login_id, {**intent, 'rejected': True, 'code': error.code,
                                        'error': clean_message(error), 'at': time.time()})
+        if error.code == 'NO_TICKETS':
+            return {'status': 'no_tickets', 'message': clean_message(error)}
         if error.code in ('INELIGIBLE', 'HTTP_ACCESS_LIMIT'):
             self._block(login_id, error)
         raise error
@@ -379,7 +528,7 @@ class Bill26Scheduler:
 
     # ---------------------------------------------------------------- 只读
 
-    def _load(self, login_id, *, recheck=False):
+    def _load(self, login_id, *, recheck=False, client=None):
         if not isinstance(login_id, str) or not login_id:
             raise Bill26Error('请选择账号。', 'INVALID_OPERATION', 400)
         account = self._account(login_id)
@@ -387,13 +536,16 @@ class Bill26Scheduler:
         if blocked and not recheck:
             return {'status': 'blocked', 'blocked': blocked,
                     'message': '该账号今日已被官方判定为不可参与或限流，今天不再重复查询；如需主动重试请点“仍要重新查询”。'}
-        self._begin(login_id, allow_pending=True)
+        self._begin(login_id, allow_pending=True, skip_running=client is not None)
         try:
-            client = self._client(login_id)
-            with client.connect():
-                # 官方进入页面即并发 entry + prepare + rewardList，早于用户点「同意」；prepare 不是授权提交。
+            if client is None:
+                client = self._client(login_id)
+                with client.connect():
+                    observation = self._observe(client, load_prepare=True)
+                    self._save_observation(login_id, observation)
+            else:
                 observation = self._observe(client, load_prepare=True)
-            self._save_observation(login_id, observation)
+                self._save_observation(login_id, observation)
             self._change(lambda data: self._record(data, login_id).__setitem__('blocked', None))
             pending = self._resolve_pending(login_id, observation)
             message = '已查询官方状态。'
@@ -418,31 +570,36 @@ class Bill26Scheduler:
 
     # ---------------------------------------------------------------- 写操作
 
-    def _write(self, login_id, operation, target, action, *, precheck=None):
+    def _write(self, login_id, operation, target, action, *, precheck=None, client=None, prepare=None):
         account = self._account(login_id)
-        self._begin(login_id)
+        self._begin(login_id, skip_running=client is not None)
         try:
-            client = self._client(login_id)
-            with client.connect():
-                # 写前只读回查；题目沿用上次页面装载的 prepare 结果，不再重复调用 prepare。
-                observation = self._observe(client, self._stored_prepare(login_id))
-                self._save_observation(login_id, observation)
-                early = precheck(observation) if precheck is not None else None
-                if early is not None:
-                    return {**early, 'observation': observation}
-                intent = {'operation': operation, 'target': clean_message(target),
-                          'created_at': time.time(),
-                          'baseline': _answered_count(observation)}
-                self._intent(login_id, intent)
-                try:
-                    result = action(client)
-                except Bill26Error as error:
-                    return self._failed(login_id, error, intent)
-                return self._verify_after(login_id, client, intent, result)
+            if client is None:
+                client = self._client(login_id)
+                with client.connect():
+                    return self._write_inner(login_id, operation, target, action, precheck, client, prepare)
+            return self._write_inner(login_id, operation, target, action, precheck, client, prepare)
         finally:
             self._release(login_id)
 
-    def answer(self, login_id, qid, answer, *, confirmed=False):
+    def _write_inner(self, login_id, operation, target, action, precheck, client, prepare=None):
+        # 写前只读回查；题目沿用上次页面装载的 prepare 结果，不再重复调用 prepare。
+        observation = self._observe(client, prepare or self._stored_prepare(login_id))
+        self._save_observation(login_id, observation)
+        early = precheck(observation) if precheck is not None else None
+        if early is not None:
+            return {**early, 'observation': observation}
+        intent = {'operation': operation, 'target': clean_message(target),
+                  'created_at': time.time(),
+                  'baseline': _answered_count(observation)}
+        self._intent(login_id, intent)
+        try:
+            result = action(client)
+        except Bill26Error as error:
+            return self._failed(login_id, error, intent)
+        return self._verify_after(login_id, client, intent, result)
+
+    def answer(self, login_id, qid, answer, *, confirmed=False, client=None, prepare=None):
         if confirmed is not True:
             raise Bill26Error('答题会消耗官方答题机会，请确认后再提交。', 'CONFIRM_REQUIRED', 400)
         if not isinstance(qid, str) or not qid or not isinstance(answer, str) or not answer:
@@ -471,7 +628,7 @@ class Bill26Scheduler:
                 summary['risk_error'] = risk_error
             return summary
 
-        return self._write(login_id, 'submit', qid, action, precheck=precheck)
+        return self._write(login_id, 'submit', qid, action, precheck=precheck, client=client, prepare=prepare)
 
     def match(self, login_id, report_id, *, confirmed=False):
         if confirmed is not True:
@@ -536,7 +693,7 @@ class Bill26Scheduler:
                            lambda client: _safe_result('ackEvent', client.ack_event(event_id)),
                            precheck=precheck)
 
-    def draw(self, login_id, *, confirmed=False):
+    def draw(self, login_id, *, confirmed=False, client=None):
         if confirmed is not True:
             raise Bill26Error('抽奖会消耗抽奖券，请确认后再提交。', 'CONFIRM_REQUIRED', 400)
 
@@ -561,7 +718,7 @@ class Bill26Scheduler:
             summary['won'] = isinstance(result, dict) and str(result.get('resultStatus')) == 'WIN'
             return summary
 
-        return self._write(login_id, 'draw', 'draw', action, precheck=precheck)
+        return self._write(login_id, 'draw', 'draw', action, precheck=precheck, client=client)
 
 
 __all__ = ['Bill26Scheduler', 'CAMPAIGN', 'OPERATIONS', 'SCOPE']

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import re
+from urllib.parse import urljoin
 
 from features.checkin.client import CheckinClient, CheckinError
 from recharge.cmcc import APP_UA
@@ -378,7 +379,7 @@ class SmsSession:
     def close(self):
         self.session.close()
 
-    def _request(self, path, *, method='POST', body=None, params=None):
+    def _request(self, path, *, method='POST', body=None, params=None, writing=False):
         if not feature_running():
             raise CheckinError('活动已停止。', 'STOPPED', 409)
         try:
@@ -387,9 +388,11 @@ class SmsSession:
                                             timeout=TIMEOUT, allow_redirects=False)
             value = response.json()
         except (requests.RequestsError, ValueError) as error:
-            raise CheckinError('连接活动服务失败，未发送验证码。', 'UPSTREAM_NETWORK') from error
+            raise CheckinError('连接活动服务失败，未发送验证码。', 'UPSTREAM_NETWORK',
+                               uncertain=writing) from error
         if response.status_code != 200 or not isinstance(value, dict):
-            raise CheckinError('官方响应格式异常，未发送验证码。', 'UPSTREAM_FORMAT')
+            raise CheckinError('官方响应格式异常，未发送验证码。', 'UPSTREAM_FORMAT',
+                               uncertain=writing)
         return value
 
     def prepare(self):
@@ -432,7 +435,7 @@ class SmsSession:
             response = self.session.get(url, timeout=TIMEOUT, allow_redirects=False)
             if response.status_code not in (301, 302, 303, 307, 308):
                 break
-            url = response.headers.get('location') or ''
+            url = urljoin(url, response.headers.get('location') or '')
             if not url.startswith(ORIGIN):
                 raise CheckinError('活动入口跳转到了非官方域名，已停止。', 'UNOFFICIAL_REDIRECT', 409)
         else:
@@ -449,4 +452,4 @@ class SmsSession:
         if self.bound != 'ready':
             raise CheckinError('活动入口未就绪，未提交领取。', 'ENTRY_NOT_READY', 409)
         before_submit()
-        return award_result(self._request('/leadin/award', body={'withStatus': True}))
+        return award_result(self._request('/leadin/award', body={'withStatus': True}, writing=True))

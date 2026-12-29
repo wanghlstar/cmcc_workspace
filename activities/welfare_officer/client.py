@@ -1,4 +1,4 @@
-"""灵犀福利官：自动完成当日打卡，每周满 3 次领取 0.5 元话费兑换券（仅首档）。"""
+"""灵犀福利官：自动完成当日打卡，按周累计 3/5/7 天领取 0.5/2/3 元话费兑换券。"""
 from __future__ import annotations
 
 from datetime import datetime
@@ -18,7 +18,7 @@ from workspace.http_transport import CurlHttpVersion, RequestException, requests
 ENTRY = ('https://wx.10086.cn/qwhdhub/diy-client/1126095600'
          '?A_C_CODE=2klZWiQDtZ&channelId=P00000119582&yx=1608082001')
 API = '/qwhdhub/api/diyLxWelfareOfficer'
-LEVELS = ((1, 3, '0.5元话费兑换券'),)
+LEVELS = ((1, 3, '0.5元话费兑换券'), (2, 5, '2元话费兑换券'), (3, 7, '3元话费兑换券'))
 WEEKDAY_NAMES = ('MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY')
 WEEKDAY_LABELS = ('周一', '周二', '周三', '周四', '周五', '周六', '周日')
 DAY_CHANNELS = {1: 'TUESDAY_ACTIVITY', 2: 'WEDNESDAY_ACTIVITY',
@@ -295,7 +295,6 @@ class WelfareOfficerClient(DiyClient):
                 prize = str(first.get('prizeName') or first.get('name') or '')
                 messages.append('%s：领取成功%s' % (name, '（%s）' % prize if prize else ''))
             if not any(level in claimed or level in claimed_now for level, _, _ in LEVELS):
-                messages.append('本周打卡 %d 次，满 %d 次可领 0.5 元话费兑换券'
-                                % (count, LEVELS[0][1]))
+                messages.append('本周打卡 %d 次，满 3/5/7 次可领 0.5/2/3 元话费兑换券' % count)
             return {'state': 'done', 'count': count, 'claimed_levels': sorted(claimed | set(claimed_now)),
                     'message': '；'.join(messages)}

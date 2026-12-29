@@ -1,4 +1,4 @@
-"""灵犀福利官活动插件：自动打卡并领取 0.5 元话费券。"""
+"""灵犀福利官活动插件：自动打卡并按周累计领取话费券。"""
 from flask import Blueprint, jsonify, request
 
 from features.lingxi.client import LingxiError, exchange_cookie, verify_token

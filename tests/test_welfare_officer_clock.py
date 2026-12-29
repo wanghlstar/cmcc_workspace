@@ -114,7 +114,8 @@ class ClockInTests(unittest.TestCase):
         clock_calls = [call for call in session.calls if call[1].endswith('/diyFinishClockIn')]
         self.assertEqual(clock_calls[0][2], {'lxParam': 'token',
                                              'channelName': 'WEDNESDAY_ACTIVITY'})
-        self.assertEqual(LEVELS, ((1, 3, '0.5元话费兑换券'),))
+        self.assertEqual(LEVELS, ((1, 3, '0.5元话费兑换券'), (2, 5, '2元话费兑换券'),
+                                  (3, 7, '3元话费兑换券')))
 
 
 if __name__ == '__main__':

@@ -9,7 +9,7 @@ from workspace.accounts.login import (AUTH_REFRESH_PATH, AUTO_LOGIN_PATH, REFRES
 
 PHONE = '19900000001'
 # 手机端 cmcc_session_<号码>.json 的真实结构（HAR 还原），此处只保留结构与字段
-PROFILE = {'phone': PHONE, 'url': 'https://client.app.coc.10086.cn/biz-orange/LN/uamrandcodelogin/autoLogin',
+PROFILE = {'phone': PHONE, 'url': 'https://client.app.coc.10086.cn/biz-orange/LN/uamonekeylogin/autoLogin',
            'xk': 'phone-xk',
            'template': {'ak': 'F4AA34B89513F0D087CA0EF11A3277469DC74905', 'cid': 'phone-cid',
                         'ctid': 'phone-cid', 'cv': '12.5.4', 'imei': 'oaid:unit', 'nt': '5',
@@ -26,6 +26,7 @@ class DeviceIdentityTests(unittest.TestCase):
     def setUp(self):
         login_module._AUTO_LOGIN_CACHE.clear()
         login_module._RESIGN_BLOCKED.clear()
+        login_module._RISK_SILENCE.clear()
 
     def flow(self, **kwargs):
         return AppLoginSession(phone=PHONE, xk='phone-xk', device=dict(DEVICE), **kwargs)
@@ -213,6 +214,23 @@ class DeviceIdentityTests(unittest.TestCase):
             flow.auto_login()
         self.assertIn('214100', str(raised.exception))
         self.assertEqual(flow.cookie, 'JSESSIONID=old; UID=u')
+
+    def test_risk_code_pauses_re_sign_without_repeated_gateway_calls(self):
+        flow = self.flow(cookie='JSESSIONID=old; UID=u', refresh_token='rt')
+        def response(path, body):
+            if path == REFRESH_PATH:
+                return 200, {'retCode': '410000'}, {}
+            self.assertEqual(path, AUTO_LOGIN_PATH)
+            return 200, {'retCode': '214100'}, {}
+        flow.call = Mock(side_effect=response)
+        with self.assertRaises(AppLoginError) as first:
+            flow.refresh()
+        self.assertEqual(first.exception.code, '214100')
+        with self.assertRaises(AppLoginError) as second:
+            flow.refresh()
+        self.assertEqual(second.exception.code, '214100')
+        self.assertGreater(second.exception.retry_after, 0)
+        self.assertEqual(sum(item.args[0] == AUTO_LOGIN_PATH for item in flow.call.call_args_list), 1)
 
 
 class DeviceSummaryTests(unittest.TestCase):

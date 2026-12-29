@@ -166,9 +166,11 @@ class MiguVideoScheduler:
             raise CheckinError('请选择账号及操作。', 'INVALID_OPERATION', 400)
         if kind in CLAIM_KINDS and confirmed is not True:
             raise CheckinError('提交领取前请确认；结果不确定时不会自动重放。', 'CONFIRM_REQUIRED', 400)
+        connected = {cap['id']: cap['connected'] for cap in CAPABILITIES}
+        if kind in CLAIM_KINDS and not connected.get(kind, False):
+            raise CheckinError('该能力尚未接通，官方未确认可用，未提交任何请求。', 'NOT_CONNECTED', 409)
         account = self._account(login_id)
         day = _today(self.now())
-        target = CLAIMS.get(kind[len('claim-'):]) if kind in CLAIM_KINDS else None
         with self.lock:
             if login_id in self.running:
                 raise CheckinError('该账号正在处理，请稍候。', 'ACCOUNT_BUSY', 409)

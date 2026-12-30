@@ -1,0 +1,9 @@
+{
+  "format_version": 1,
+  "version": "1.0.0",
+  "id": "xyzz",
+  "title": "幸运转转赚",
+  "home": "/xyzz",
+  "module": "activities.xyzz.plugin",
+  "temporary": false
+}

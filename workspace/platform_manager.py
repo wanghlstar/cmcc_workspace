@@ -120,6 +120,26 @@ BUILTIN_CLEANUP = {
         'storage_prefixes': (),
         'credential_scopes': ('qwhd-gifts',),
     },
+    'zhouzhou': {
+        'storage_keys': ('zhouzhou',),
+        'storage_prefixes': (),
+        'credential_scopes': (),
+    },
+    'xyzz': {
+        'storage_keys': ('xyzz',),
+        'storage_prefixes': (),
+        'credential_scopes': (),
+    },
+    'huashi': {
+        'storage_keys': ('huashi',),
+        'storage_prefixes': (),
+        'credential_scopes': (),
+    },
+    'lucky-three': {
+        'storage_keys': ('lucky-three',),
+        'storage_prefixes': (),
+        'credential_scopes': (),
+    },
 }
 
 

@@ -78,6 +78,7 @@ class Environment:
         self.pay_rules = None
         self.sms_response = {'serialNo': 'private-sms-serial', 'md5': 'private-sms-md5'}
         self.wallet_init = {'msgId': base64.b64encode(_cbc_encrypt('fixture-message-id').encode()).decode()}
+        self.history_pages = None
         self.detail = {'smsCheck': '1', 'activityId': 'private-detail-activity'}
         self.detail_response = None
         self.final_response, self.final_error, self.before_final = None, None, None
@@ -161,6 +162,16 @@ class Session:
             body = deepcopy(json)
         self.env.calls.append((url, body, deepcopy(json), options))
         if '/pcardAndGiftQry/' in url:
+            if self.env.history_pages is not None:
+                status = str(body.get('status') or '')
+                rows = []
+                if status == '10':
+                    index = int(body.get('page') or 0)
+                    if 0 <= index < len(self.env.history_pages):
+                        rows = deepcopy(self.env.history_pages[index])
+                return Response(encoded({
+                    'busiData': [{'batchInfo': rows}] if rows else [],
+                    'totlePage': len(self.env.history_pages)}, gcm=True))
             return Response(encoded({'busiData': [{'batchInfo': [deepcopy(self.env.row)]}]}, gcm=True))
         if '/pcardInfoQry/' in url:
             return Response(self.env.detail_response if self.env.detail_response is not None else encoded(self.env.detail, gcm=True))
@@ -344,6 +355,18 @@ class CouponUseTests(unittest.TestCase):
         record = next(iter(self.storage.data.values()))
         self.assertEqual(record['state'], 'accepted')
         self.assertEqual(self.manager.data[next(iter(self.manager.data))]['state'], 'accepted')
+
+    def test_reconcile_unknown_searches_all_history_pages_for_used_coupon(self):
+        self.env.flow()
+        self.env.row['smsCheck'] = '0'
+        preview = self.prepare()
+        self.env.final_response = {'retCode': '571001'}
+        self.assertEqual(self.confirm(preview['operation_id'])['state'], 'unknown')
+        self.env.history_pages = [[], [{**self.env.row, 'couponStatus': '10'}]]
+        result = self.manager.reconcile_unknown(LOGIN, self.env.coupon_id)
+        self.assertEqual(result['state'], 'accepted')
+        self.assertEqual(result['coupon']['id'], self.env.coupon_id)
+        self.assertEqual(len(self.env.final_calls), 1)
 
     def test_reconcile_unknown_keeps_unresolved_available_coupon_without_resubmission(self):
         self.env.flow()

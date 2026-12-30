@@ -12,7 +12,7 @@ import {
   TeamOutlined,
   WalletOutlined,
 } from '@ant-design/icons';
-import { Menu, Tooltip } from 'antd';
+import { Menu } from 'antd';
 import type { MenuProps } from 'antd';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -121,28 +121,18 @@ const BUILTIN_ITEMS: BuiltinNavEntry[] = [
 function renderMenuLabel(
   text: string,
   href: string | undefined,
-  disabledTip: string | undefined,
-  collapsed: boolean,
   onNavigate?: () => void,
 ): ReactNode {
-  const displayText = disabledTip && collapsed ? `${text}（已关闭）` : text;
-  const content = href ? (
+  if (!href) return text;
+  return (
     <a
       href={href}
       onClick={onNavigate}
-      style={{
-        color: 'inherit',
-        textDecoration: 'none',
-        opacity: disabledTip ? 0.55 : 1,
-      }}
+      style={{ color: 'inherit', textDecoration: 'none' }}
     >
-      {displayText}
+      {text}
     </a>
-  ) : (
-    displayText
   );
-
-  return disabledTip && !collapsed ? <Tooltip title={disabledTip}>{content}</Tooltip> : content;
 }
 
 export function NavigationMenu({
@@ -172,14 +162,16 @@ export function NavigationMenu({
     const order = positionByHome.get(firstHome) ?? positionByHome.size;
 
     if (entry.children) {
-      const subItems: NonNullable<MenuProps['items']> = entry.children.map((child) => {
-        hrefByKey.set(child.key, child.href);
+      const enabledChildren = entry.children.filter((child) => {
         const feat = featureById.get(child.featureId);
-        const tip =
-          feat && !feat.enabled ? `${feat.title}已关闭，可在平台管理重新开启` : undefined;
+        return !feat || feat.enabled;
+      });
+      if (enabledChildren.length === 0) continue;
+      const subItems: NonNullable<MenuProps['items']> = enabledChildren.map((child) => {
+        hrefByKey.set(child.key, child.href);
         return {
           key: child.key,
-          label: renderMenuLabel(child.label, child.href, tip, false, onNavigate),
+          label: renderMenuLabel(child.label, child.href, onNavigate),
         };
       });
       sortableEntries.push({
@@ -192,17 +184,17 @@ export function NavigationMenu({
         },
       });
     } else {
+      const feat = entry.featureId ? featureById.get(entry.featureId) : undefined;
+      if (feat && !feat.enabled) continue;
       if (entry.href) {
         hrefByKey.set(entry.key, entry.href);
       }
-      const feat = entry.featureId ? featureById.get(entry.featureId) : undefined;
-      const tip = feat && !feat.enabled ? `${feat.title}已关闭，可在平台管理重新开启` : undefined;
       sortableEntries.push({
         order,
         item: {
           key: entry.key,
           icon: entry.icon,
-          label: renderMenuLabel(entry.label, entry.href, tip, collapsed, onNavigate),
+          label: renderMenuLabel(entry.label, entry.href, onNavigate),
         },
       });
     }
@@ -216,7 +208,7 @@ export function NavigationMenu({
       item: {
         key: platform.home,
         icon: <GiftOutlined />,
-        label: renderMenuLabel(platform.title, platform.home, undefined, collapsed, onNavigate),
+        label: renderMenuLabel(platform.title, platform.home, onNavigate),
       },
     });
   }
@@ -261,19 +253,19 @@ export function NavigationMenu({
     {
       key: '/',
       icon: <AppstoreOutlined />,
-      label: renderMenuLabel('工作台', '/', undefined, collapsed, onNavigate),
+      label: renderMenuLabel('工作台', '/', onNavigate),
     },
     ...sortableEntries.map((entry) => entry.item),
     { type: 'divider' },
     {
       key: '/accounts',
       icon: <TeamOutlined />,
-      label: renderMenuLabel('登录账号管理', '/accounts', undefined, collapsed, onNavigate),
+      label: renderMenuLabel('登录账号管理', '/accounts', onNavigate),
     },
     {
       key: '/platforms',
       icon: <SettingOutlined />,
-      label: renderMenuLabel('平台管理', '/platforms', undefined, collapsed, onNavigate),
+      label: renderMenuLabel('平台管理', '/platforms', onNavigate),
     },
   ];
 

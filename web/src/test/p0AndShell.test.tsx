@@ -194,6 +194,7 @@ describe('Persistent shell SPA navigation', () => {
     expect(screen.getByText('STUB_HOME_CONTENT')).toBeInTheDocument();
     const initialSider = document.querySelector('aside.ant-layout-sider');
     expect(initialSider).not.toBeNull();
+    expect(document.querySelector('.ant-menu a[href="/coupons"]')).toBeNull();
 
     // Navigate via sidebar link to /accounts (in spaRoutes)
     const accountsLink = document.querySelector<HTMLAnchorElement>('.ant-menu a[href="/accounts"]');

@@ -538,11 +538,15 @@ class CouponUseManager(CouponOrdersMixin, CouponRedemptionMixin):
             app_session_recover=(lambda snapshot:self.app_session_recover(login_id,snapshot)) if self.app_session_recover else None)
         found = None
         with client._session() as wallet:
-            for state in ('available', 'history'):
-                result = client.query(state=state, wallet_session=wallet)
+            result = client.query(state='available', wallet_session=wallet)
+            found = next((item for item in result['items'] if item['id'] == coupon_id), None)
+            page = 1
+            while found is None and page <= 20:
+                result = client.query(state='history', page=page, wallet_session=wallet)
                 found = next((item for item in result['items'] if item['id'] == coupon_id), None)
-                if found is not None:
+                if found is not None or not result.get('has_more'):
                     break
+                page += 1
         if found is not None and found['status'] == 'used':
             accepted = {'state':'accepted', 'message':'卡券已使用，已核实官方历史记录；不会重复兑换。',
                         'coupon': found}

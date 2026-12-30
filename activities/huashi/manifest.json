@@ -1,0 +1,9 @@
+{
+  "format_version": 1,
+  "version": "1.0.0",
+  "id": "huashi",
+  "title": "花式宠你季（周六游戏日）",
+  "home": "/huashi",
+  "module": "activities.huashi.plugin",
+  "temporary": false
+}

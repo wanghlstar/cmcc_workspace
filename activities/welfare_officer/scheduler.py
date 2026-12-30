@@ -158,7 +158,7 @@ class WelfareOfficerScheduler:
             changed['records'].pop(login_id, None)
             self._commit(changed)
 
-    def login_restored(self):
+    def login_restored(self, login_id=None):
         self.tick()
 
     def start(self):

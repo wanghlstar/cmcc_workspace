@@ -62,6 +62,37 @@ class CocSession:
 
 
 class Coc3ClientTests(unittest.TestCase):
+    def test_cached_activity_jsessionid_is_reused_for_write_session(self):
+        class Cookie:
+            name, domain = 'JSESSIONID', 'dev.coc.10086.cn'
+            def is_expired(self):
+                return False
+
+        class Jar:
+            def __init__(self):
+                self.jar = []
+            def set(self, name, value, domain=None, path=None):
+                self.jar.append(Cookie())
+
+        class CookieSession(CocSession):
+            def __init__(self):
+                super().__init__()
+                self.cookies = Jar()
+
+        class Cache:
+            def peek(self, scope, snapshot):
+                if scope == 'national-rights-market:dou-miao':
+                    return {'cookies': [{'name': 'JSESSIONID', 'value': 'session-cookie',
+                                         'domain': 'dev.coc.10086.cn', 'expires': None}]}
+                return None
+
+        session = CookieSession()
+        client = Coc3ShopClient(lambda: dict(CREDENTIALS), session_factory=lambda: session,
+                                credential_cache=Cache())
+        client._ensure_cookie(session, dict(CREDENTIALS))
+        self.assertEqual(len(session.cookies.jar), 1)
+        self.assertEqual(session.cookies.jar[0].name, 'JSESSIONID')
+
     def test_xyzz_draws_and_receives_with_official_payload(self):
         session = CocSession()
         sleeps = []

@@ -20,6 +20,15 @@ ORIGIN = 'https://dev.coc.10086.cn'
 AUTH_URL = ORIGIN + '/coc3/gr/login/ssoRights/userLoginV2'
 MANAGE_BASE = ORIGIN + '/coc3/coc3-market-activity/cmpp-manage'
 SESSION_SCOPE = 'national-rights-market:member-benefits'
+# Same account, same dev.coc.10086.cn realm: these scopes already hold the
+# COC activity JSESSIONID required by cmpp-manage write endpoints.
+COOKIE_SCOPES = (
+    'national-rights-market:dou-miao',
+    'rights-market:canvas-lottery',
+    'rights-market:net-age-surprise',
+)
+COOKIE_NAME = 'JSESSIONID'
+COOKIE_DOMAIN = 'dev.coc.10086.cn'
 TOKEN_HEADER = 'phone'
 SUCCESS_CODES = frozenset(('0', '200', '60000'))
 SESSION_EXPIRED_CODES = frozenset(('401', '403', 'GOTO_LOGIN', '-516', '40006', '926'))
@@ -100,6 +109,109 @@ class Coc3ShopClient:
 
     # ------------------------------------------------------------ session
 
+    @staticmethod
+    def _has_cookie(session):
+        try:
+            return any(
+                cookie.name == COOKIE_NAME
+                and 'coc.10086.cn' in (cookie.domain or '')
+                and not cookie.is_expired()
+                for cookie in session.cookies.jar
+            )
+        except (AttributeError, TypeError):
+            return False
+
+    def _copy_cached_cookie(self, session, snapshot):
+        if self.cache is None or not hasattr(self.cache, 'peek'):
+            return False
+        if not hasattr(session, 'cookies'):
+            return False
+        for scope in COOKIE_SCOPES:
+            saved = self.cache.peek(scope, snapshot)
+            if not isinstance(saved, dict):
+                continue
+            for cookie in saved.get('cookies') or ():
+                if not isinstance(cookie, dict) or cookie.get('name') != COOKIE_NAME:
+                    continue
+                value = cookie.get('value')
+                if not isinstance(value, str) or not value:
+                    continue
+                expires = cookie.get('expires')
+                if isinstance(expires, (int, float)) and not isinstance(expires, bool) \
+                        and expires <= self.cache.now():
+                    continue
+                session.cookies.set(COOKIE_NAME, value, domain=COOKIE_DOMAIN, path='/')
+                return True
+        return False
+
+    def _passport_login(self, session, snapshot):
+        from activities.coc_client import COC_SCOPE, CocClient, CocError
+
+        phone = snapshot['phone']
+        mask = phone[:3] + '****' + phone[-4:]
+        coc = CocClient(self.credentials_provider, entry=self.page_url,
+                        credential_cache=self.cache, credential_scope=COC_SCOPE)
+        try:
+            coc.connect()
+            user = coc.user if isinstance(coc.user, dict) else {}
+            if user.get('maskedMobile') != mask:
+                raise Coc3Error('官方认证未确认当前账号身份。', 'ACCOUNT_MISMATCH', 409)
+            token = user.get('token')
+            if not isinstance(token, str) or not token:
+                raise Coc3Error('官方未发放活动授权。', 'AUTH_REQUIRED', 401)
+            coc.post('user/authenticationLogin', {'token': token}, mutation=True)
+            granted = coc.post('user/getCmPassPortTokenByUid',
+                               {'token': token, 'targetSourceId': '056002'}, mutation=True)
+        except CocError as error:
+            code = 'APP_LOGIN_REQUIRED' if error.code in (
+                'APP_LOGIN_REQUIRED', 'APP_UID_FAILED', 'APP_TOKEN_FORMAT',
+                'APP_REFRESH_FAILED', 'APP_CREDENTIALS_CHANGED') else 'AUTH_REQUIRED'
+            raise Coc3Error('活动会话建立失败：' + clean_message(str(error)),
+                            code, 401) from error
+        finally:
+            coc.close()
+        ticket = granted.get('cmPassPortToken') if isinstance(granted, dict) else None
+        if not isinstance(ticket, str) or not ticket:
+            raise Coc3Error('官方未发放活动授权票据。', 'AUTH_REQUIRED', 401)
+        try:
+            response = session.post(AUTH_URL, json={
+                'ticket': ticket, 'ticketType': 8, 'businessType': 'RIGHTS_MARKET',
+                'wxoaType': '', 'm1': '', 'm2': '', 's1': '', 's2': '', 'from': '',
+            }, timeout=(10, 25), allow_redirects=False)
+        except RequestException as error:
+            raise Coc3Error('连接活动登录失败，请稍后再试。', 'NETWORK_ERROR', 502) from error
+        if response.status_code != 200:
+            raise Coc3Error('活动登录 HTTP %s' % response.status_code, 'AUTH_HTTP', 502)
+        try:
+            value = response.json()
+        except ValueError as error:
+            raise Coc3Error('活动登录响应无法解析。', 'UPSTREAM_FORMAT', 502) from error
+        if not isinstance(value, dict):
+            raise Coc3Error('活动登录响应格式异常。', 'UPSTREAM_FORMAT', 502)
+        if _is_auth_failure(value):
+            raise Coc3Error('共享 APP 登录已失效，请在账号管理重新登录。',
+                            'APP_LOGIN_REQUIRED', 401)
+        if not _is_ok(value):
+            message = _message(value) or '未返回有效结果'
+            raise Coc3Error('活动登录未完成：' + clean_message(message)[:60],
+                            'AUTH_REQUIRED', 401)
+        data = value.get('data')
+        if (not isinstance(data, dict) or data.get('mobileMask') != mask
+                or not isinstance(data.get('token'), str) or not data['token']
+                or any(c in data['token'] for c in '\r\n;')):
+            raise Coc3Error('官方认证未确认当前账号身份。', 'ACCOUNT_MISMATCH', 409)
+        session.headers[TOKEN_HEADER] = data['token']
+        if not self._has_cookie(session):
+            raise Coc3Error('官方未返回活动会话 Cookie，请在账号管理重新登录后重试。',
+                            'AUTH_REQUIRED', 401)
+
+    def _ensure_cookie(self, session, snapshot):
+        if not hasattr(session, 'cookies') or self._has_cookie(session):
+            return
+        if self._copy_cached_cookie(session, snapshot):
+            return
+        self._passport_login(session, snapshot)
+
     def _snapshot(self):
         value = self.credentials_provider()
         if (not isinstance(value, dict) or not isinstance(value.get('cookie'), str)
@@ -151,6 +263,7 @@ class Coc3ShopClient:
         if (not isinstance(token, str) or not token or any(c in token for c in '\r\n;')):
             raise Coc3Error('官方未发放活动授权。', 'AUTH_REQUIRED', 401)
         session.headers[TOKEN_HEADER] = token
+        self._ensure_cookie(session, snapshot)
         return {}
 
     @contextmanager
@@ -174,6 +287,10 @@ class Coc3ShopClient:
             else:
                 self.cache.connect(SESSION_SCOPE, snapshot, session,
                                    lambda: self._login(session, snapshot), headers=(TOKEN_HEADER,))
+                if saved := self.cache.load(SESSION_SCOPE, snapshot):
+                    if not self._has_cookie(session):
+                        # Older cached entries predate the JSESSIONID binding.
+                        self._ensure_cookie(session, snapshot)
                 session._credential_recovered = False
             try:
                 yield session

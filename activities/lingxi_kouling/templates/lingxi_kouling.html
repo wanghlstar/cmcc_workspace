@@ -20,6 +20,7 @@
     </div>
     <div class="kouling-actions">
       <button id="kouling-refresh" class="secondary" type="button">刷新取词</button>
+      <button id="kouling-guess" class="secondary" type="button">猜口令</button>
       <button id="kouling-settings-open" class="secondary" type="button">自动设置</button>
       <button id="kouling-all" class="primary" type="button">全部账号参与</button>
     </div>
@@ -82,6 +83,22 @@
       </section>
 
       <div class="kouling-grid">
+        <section class="kouling-panel">
+          <header class="kouling-panel-heading">
+            <div>
+              <h2>猜口令（识别口令）</h2>
+              <p>猜口令日向灵犀发送“猜口令”，自动识别回复中的口令并发送“口令是…”确认；口令日 09:50 提前发送</p>
+            </div>
+          </header>
+          <p class="kouling-muted">识别到的口令：<strong id="kouling-guess-word">—</strong></p>
+          <p id="kouling-guess-meta" class="kouling-muted">尚未猜口令。</p>
+          <p id="kouling-guess-reply" class="kouling-rules" hidden></p>
+          <div class="kouling-actions">
+            <input id="kouling-guess-input" type="text" maxlength="24" placeholder="识别失败时手动填写口令" aria-label="手动填写口令">
+            <button id="kouling-guess-save" class="secondary" type="button">使用此口令</button>
+          </div>
+        </section>
+
         <section class="kouling-panel">
           <header class="kouling-panel-heading">
             <div>

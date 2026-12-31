@@ -20,9 +20,11 @@ from .client import (
     STATES,
     TERMINAL_DAILY_CODES,
     WAITING_CODES,
+    collect_lingxi_chat,
     extract_record_keys,
     flatten_record_keys,
     normalize_prize_record,
+    recognize_kouling_word,
 )
 
 SCOPE = 'lingxi-kouling'
@@ -209,11 +211,13 @@ class KoulingScheduler:
         now=None,
         executor=None,
         read_executor=None,
+        chat_sender=None,
     ):
         self.accounts = accounts
         self.client_factory = client_factory
         self.lingxi_token_ensure = lingxi_token_ensure
         self.lingxi_token_invalidate = lingxi_token_invalidate
+        self.chat_sender = chat_sender or collect_lingxi_chat
         self.storage = storage
         self.now = now or (lambda: datetime.now(SHANGHAI))
         self.lock = RLock()
@@ -244,6 +248,8 @@ class KoulingScheduler:
             'automatic': {},
             'prefetch': {},
             'route_tags': {},
+            'guesses': {},
+            'early_targets': {},
         }
         if storage is not None:
             try:
@@ -261,6 +267,8 @@ class KoulingScheduler:
                         ('automatic', {}),
                         ('prefetch', {}),
                         ('route_tags', {}),
+                        ('guesses', {}),
+                        ('early_targets', {}),
                     ):
                         saved.setdefault(key, default)
                     if any(not isinstance(saved.get(k), dict) for k in self.data):
@@ -305,6 +313,8 @@ class KoulingScheduler:
                         'pending_detail': data['pending'].get(account['id']),
                         'running': account['id'] in self.running,
                         'refreshing': account['id'] in self.reading,
+                        'guess': data['guesses'].get(account['id']),
+                        'early_target': data['early_targets'].get(account['id']),
                     }
                 )
         return {
@@ -370,6 +380,11 @@ class KoulingScheduler:
         history_raw = raw.get('history') if isinstance(raw.get('history'), list) else []
         now_iso = self.now().isoformat()
         today = self.now().date().isoformat()
+        early_at = ''
+        if code == 'CAN_ADVANCE':
+            release = _parse_release_time(self.now(), data_block.get('nextReleaseText'))
+            if release is not None and release > self.now() - timedelta(minutes=1):
+                early_at = release.isoformat()
         observation = {
             'request_started': stamp,
             'queried_at': now_iso,
@@ -379,6 +394,7 @@ class KoulingScheduler:
             'word': word,
             'preview_word': preview_word,
             'next_hint': _next_hint_from_data(code, data_block),
+            'early_at': early_at,
             'win_records': [normalize_prize_record(item) for item in win_raw],
             'history_records': [normalize_prize_record(item) for item in history_raw],
         }
@@ -406,6 +422,8 @@ class KoulingScheduler:
             nonlocal resolution
             if isinstance(raw.get('campaign'), dict):
                 data['campaign'] = deepcopy(raw['campaign'])
+            if code == 'CAN_ADVANCE' and early_at:
+                data['early_targets'][login_id] = early_at
             if stamp >= data['observations'].get(login_id, {}).get('request_started', ''):
                 data['observations'][login_id] = observation
             if saved_entry is not None:
@@ -483,7 +501,7 @@ class KoulingScheduler:
     def queue(self, login_id: str | None = None, kind: str = 'refresh', *, automatic: bool = False) -> dict:
         if self.quit.is_set() or not feature_running():
             raise CheckinError('活动已停止。', 'STOPPED', 409)
-        if kind not in ('refresh', 'prepare', 'claim', 'burst'):
+        if kind not in ('refresh', 'prepare', 'guess', 'claim', 'burst', 'early'):
             raise CheckinError('不支持的操作类型。', 'INVALID_OPERATION', 400)
         known = self.accounts()
         if login_id is not None and not any(a['id'] == login_id for a in known):
@@ -494,7 +512,7 @@ class KoulingScheduler:
             if account['status'] != 'active' or (login_id is not None and key != login_id):
                 continue
             with self.lock:
-                if kind in ('refresh', 'prepare'):
+                if kind in ('refresh', 'prepare', 'guess'):
                     if key in self.reading:
                         if kind == 'refresh':
                             self.read_again.add(key)
@@ -509,6 +527,10 @@ class KoulingScheduler:
                 self.read_executor.submit(self._refresh, key)
             elif kind == 'prepare':
                 self.read_executor.submit(self._prepare, key, automatic)
+            elif kind == 'guess':
+                self.read_executor.submit(self._guess, key, automatic)
+            elif kind == 'early':
+                self.executor.submit(self._early_claim, key, automatic)
             else:
                 multi = (kind == 'burst') or automatic
                 self.executor.submit(self._work, key, automatic, multi)
@@ -516,6 +538,8 @@ class KoulingScheduler:
         messages = {
             'refresh': '已安排查询当前口令与获奖记录。',
             'prepare': '已安排提前取词、保存口令并准备灵犀凭据。',
+            'guess': '已安排向灵犀发送“猜口令”并识别口令。',
+            'early': '已安排按猜口令结果提前发送口令并复查官方结果。',
             'claim': '已安排单次发送口令并复查官方结果。',
             'burst': f'已安排按配置发送 {self.data["settings"]["repeat_count"]} 次口令并复查官方结果。',
         }
@@ -678,6 +702,206 @@ class KoulingScheduler:
         finally:
             with self.lock:
                 self.reading.discard(login_id)
+
+    def _save_guess(self, login_id: str, state: dict) -> None:
+        self._change(lambda data: data['guesses'].__setitem__(login_id, {**data['guesses'].get(login_id, {}), **state}))
+
+    def set_guess_word(self, login_id: str, word) -> dict:
+        if login_id not in {a['id'] for a in self.accounts() if a['status'] == 'active'}:
+            raise CheckinError('请选择有效共享账号。', 'ACCOUNT_MISSING', 404)
+        if not isinstance(word, str):
+            raise CheckinError('请填写识别到的口令。', 'INVALID_WORD', 400)
+        cleaned = word.strip()
+        if not 2 <= len(cleaned) <= 24 or not re.fullmatch(r'[\u4e00-\u9fffA-Za-z0-9]+', cleaned):
+            raise CheckinError('口令须为 2～24 位汉字、字母或数字。', 'INVALID_WORD', 400)
+        today = self.now().date().isoformat()
+        self._save_guess(
+            login_id,
+            {
+                'word': cleaned,
+                'status': 'manual',
+                'manual': True,
+                'asked_date': today,
+                'updated_at': self.now().isoformat(),
+            },
+        )
+        self._record(login_id, 'guessed', f'已手动指定口令「{cleaned}」，将在口令日提前发送时间内发送。', code='GUESSED')
+        return {'word': cleaned, 'message': f'已保存口令「{cleaned}」。'}
+
+    def _guess(self, login_id: str, automatic: bool = False) -> None:
+        today = self.now().date().isoformat()
+        try:
+            token = self._resolve_lingxi_token(login_id)
+            reply = self.chat_sender(token, '猜口令')
+            if reply.get('auth_rejected'):
+                self.lingxi_token_invalidate(login_id, token)
+                raise CheckinError('灵犀鉴权被拒绝，请刷新账号后重试。', 'LINGXI_AUTH_REQUIRED', 401)
+            text = str(reply.get('text') or '')
+            cards = [c for c in (reply.get('cards') or []) if isinstance(c, str)]
+            if not text and not cards:
+                raise CheckinError(reply.get('error') or '未收到灵犀猜口令回复。', 'UPSTREAM_EMPTY', 502)
+            recognized = recognize_kouling_word(text, cards)
+            word = recognized['word']
+            state = {
+                'asked_date': today,
+                'asked_at': self.now().isoformat(),
+                'reply': text[:4000],
+                'cards': [c[:2000] for c in cards[:4]],
+                'candidates': recognized['candidates'][:8],
+                'word': word,
+                'status': 'recognized' if word else 'unrecognized',
+            }
+            if not word:
+                self._save_guess(login_id, state)
+                self._record(
+                    login_id,
+                    'error',
+                    '已向灵犀发送“猜口令”并收到回复，但未能识别口令；请在页面查看原文并手动填写口令。',
+                    code='GUESS_UNRECOGNIZED',
+                )
+                return
+            sid = str(reply.get('session_id') or '')
+            try:
+                confirm = self.chat_sender(token, f'口令是{word}', session_id=sid) if sid else self.chat_sender(token, f'口令是{word}')
+            except TypeError:
+                confirm = self.chat_sender(token, f'口令是{word}')
+            confirm_ok = not confirm.get('error') and not confirm.get('auth_rejected')
+            state.update(
+                {
+                    'confirm_reply': str(confirm.get('text') or '')[:1000],
+                    'confirm_cards': [c[:1000] for c in (confirm.get('cards') or []) if isinstance(c, str)][:2],
+                    'confirmed_at': self.now().isoformat(),
+                    'status': 'confirmed' if confirm_ok else 'confirm_uncertain',
+                }
+            )
+            if confirm.get('auth_rejected'):
+                self.lingxi_token_invalidate(login_id, token)
+            self._save_guess(login_id, state)
+            suffix = '' if confirm_ok else '（确认回复未完整收到，口令已保存）'
+            self._record(
+                login_id,
+                'guessed',
+                f'猜口令完成：已识别口令「{word}」并发送“口令是{word}”{suffix}。',
+                code='GUESSED',
+            )
+            if automatic:
+                self._change(
+                    lambda data: data['prefetch'].__setitem__(
+                        login_id,
+                        {'date': today, 'done': True, 'code': 'CAN_ADVANCE', 'word': word},
+                    )
+                )
+        except (CheckinError, RequestException, KeyError, TypeError, ValueError) as error:
+            if not isinstance(error, CheckinError):
+                error = CheckinError('猜口令请求未完整完成，请稍后重试。', 'UPSTREAM_FORMAT')
+            self._record(login_id, 'error', str(error), code=error.code)
+            self._save_guess(login_id, {'asked_date': today, 'status': 'error', 'error': str(error)[:200]})
+            if automatic:
+                prev = self.data['prefetch'].get(login_id, {})
+                failures = prev.get('failures', 0) + 1 if prev.get('date') == today else 1
+                self._change(
+                    lambda data: data['prefetch'].__setitem__(
+                        login_id,
+                        {
+                            'date': today,
+                            'done': error.status in {401, 403, 429} or failures >= 3,
+                            'code': error.code,
+                            'failures': failures,
+                            'retry_at': (self.now() + timedelta(minutes=5)).isoformat(),
+                        },
+                    )
+                )
+        finally:
+            with self.lock:
+                self.reading.discard(login_id)
+
+    def _early_claim(self, login_id: str, automatic: bool = False) -> None:
+        today = self.now().date().isoformat()
+        try:
+            guess = deepcopy(self.data['guesses'].get(login_id)) or {}
+            word = str(guess.get('word') or '').strip()
+            if not word:
+                self._record(login_id, 'error', '尚未通过猜口令识别到可用口令，未提前发送。', code='NO_GUESS_WORD')
+                return
+            pending = self.data['pending'].get(login_id)
+            if pending:
+                raise CheckinError(
+                    f'上次已提交口令「{pending.get("word", "")}」，等待官方结果，未自动重发。',
+                    'RESULT_UNCERTAIN',
+                    409,
+                    uncertain=True,
+                )
+            with self.client_factory(login_id).connect() as client:
+                raw = client.observe(refresh_config=True)
+                resolution = self._store_observation(login_id, raw, self.now().isoformat())
+                self._emit_resolution_record(login_id, resolution)
+                code = raw['code']
+                data_block = raw['data']
+                component_id = raw['component_id']
+                if code == 'WON':
+                    self._record(login_id, 'completed', f'口令「{_word_from_data(code, data_block)}」本期已有获奖记录，未重复提前发送。', code=code)
+                    if automatic:
+                        self._change(lambda data: data['automatic'].__setitem__(login_id, {'date': today, 'complete': True, 'code': code}))
+                    return
+                if code in TERMINAL_DAILY_CODES:
+                    self._record(login_id, 'completed', f'灵犀口令红包：{STATES[code]}，未提前发送。', code=code)
+                    if automatic:
+                        self._change(lambda data: data['automatic'].__setitem__(login_id, {'date': today, 'complete': True, 'code': code}))
+                    return
+                current_wins = data_block.get('winRecords') or []
+                baseline_ids = flatten_record_keys(list(raw['history']) + list(current_wins))
+                auth_code = self._resolve_lingxi_token(login_id)
+                self._before(login_id, word=word, component_id=component_id, baseline_ids=baseline_ids, rounds=1)
+                self._change(
+                    lambda data: data['guesses'].setdefault(login_id, {}).update(
+                        {'early_sent_date': today, 'early_word': word, 'early_sent_at': self.now().isoformat()}
+                    )
+                )
+                self._record(login_id, 'running', f'已到提前进场时间，使用猜口令识别到的口令「{word}」发送一次，随后进行两次官方复查。')
+                try:
+                    sent, chat_result = self._send_rounds(client, login_id, auth_code, word, rounds=1, interval=1.0)
+                finally:
+                    self.submitted(login_id)
+                self._double_verify(
+                    client,
+                    login_id,
+                    component_id=component_id,
+                    word=word,
+                    baseline_set=set(baseline_ids),
+                    auth_code=auth_code,
+                    chat_result=chat_result,
+                    sent_rounds=sent,
+                    automatic=automatic,
+                    today=today,
+                )
+        except (CheckinError, RequestException, KeyError, TypeError, ValueError) as error:
+            if not isinstance(error, CheckinError):
+                error = CheckinError('提前发送口令时官方数据未完整返回，请稍后刷新核对。', 'UPSTREAM_FORMAT')
+            if self.data['pending'].get(login_id) and not getattr(error, 'definitive_rejection', False):
+                error.uncertain = True
+            if not error.uncertain:
+                self._change(lambda data: data['pending'].pop(login_id, None))
+            self._record(login_id, 'uncertain' if error.uncertain else 'error', str(error), code=error.code)
+            if automatic:
+                previous = self.data['automatic'].get(login_id, {})
+                failures = previous.get('failures', 0) + 1 if previous.get('date') == today else 1
+                sent_today = (self.data['guesses'].get(login_id) or {}).get('early_sent_date') == today
+                self._change(
+                    lambda data: data['automatic'].__setitem__(
+                        login_id,
+                        {
+                            'date': today,
+                            'complete': bool(error.uncertain or sent_today or failures >= 3),
+                            'failures': failures,
+                            'code': error.code,
+                            'retry_at': (self.now() + timedelta(minutes=5)).isoformat(),
+                        },
+                    )
+                )
+        finally:
+            with self.lock:
+                self.running.discard(login_id)
+                self.submitting.discard(login_id)
 
     def _send_rounds(self, client, login_id: str, auth_code: str, word: str, *, rounds: int, interval: float):
         sent = 0
@@ -1099,6 +1323,43 @@ class KoulingScheduler:
             if auto_state.get('date') == today and auto_state.get('complete'):
                 continue
 
+            # Phase 0: On 口令日, send the guessed word at the official early-entry time (e.g. 09:50).
+            guess = self.data['guesses'].get(login_id) or {}
+            observation = self.data['observations'].get(login_id) or {}
+            early_text = self.data['early_targets'].get(login_id) or observation.get('early_at')
+            if early_text:
+                try:
+                    early_at = datetime.fromisoformat(early_text)
+                except ValueError:
+                    early_at = None
+                if (
+                    early_at is not None
+                    and early_at.date() == now.date()
+                    and early_at <= now < submit_at
+                    and guess.get('word')
+                    and guess.get('early_sent_date') != today
+                    and not self.data['pending'].get(login_id)
+                ):
+                    retry_at = auto_state.get('retry_at') if auto_state.get('date') == today else ''
+                    if retry_at and now < datetime.fromisoformat(retry_at):
+                        continue
+                    self.queue(login_id, 'early', automatic=True)
+                    continue
+
+            # Phase 0b: On 猜口令日 (CAN_ADVANCE), run 猜口令 once after fetch_time.
+            if (
+                now >= fetch_at
+                and str(observation.get('queried_at') or '').startswith(today)
+                and observation.get('code') == 'CAN_ADVANCE'
+                and guess.get('asked_date') != today
+                and not self.data['pending'].get(login_id)
+            ):
+                retry_at = auto_state.get('retry_at') if auto_state.get('date') == today else ''
+                if retry_at and now < datetime.fromisoformat(retry_at):
+                    continue
+                self.queue(login_id, 'guess', automatic=True)
+                continue
+
             # Phase 1: Prefetch kouling word & warm up Lingxi token between fetch_time and submit_time
             if fetch_at <= now < submit_at:
                 saved_word = self.data['saved_words'].get(login_id)
@@ -1147,7 +1408,7 @@ class KoulingScheduler:
             self.cancelled.add(login_id)
 
         def edit(data):
-            for field in ('observations', 'saved_words', 'records', 'pending', 'automatic', 'prefetch', 'route_tags'):
+            for field in ('observations', 'saved_words', 'records', 'pending', 'automatic', 'prefetch', 'route_tags', 'guesses', 'early_targets'):
                 data[field].pop(login_id, None)
 
         self._change(edit)

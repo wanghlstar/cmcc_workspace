@@ -19,7 +19,7 @@ import uuid
 import zlib
 
 from features.checkin.client import CheckinClient, CheckinError
-from features.lingxi.client import CHAT_URL, LingxiError, chat_lines, parse_sse
+from features.lingxi.client import CHAT_URL, Account, LingxiError, chat as lingxi_chat, chat_lines, parse_sse
 from workspace.feature_runtime import feature_running
 from workspace.http_transport import CurlHttpVersion, RequestException, requests
 
@@ -182,6 +182,83 @@ def normalize_prize_record(record: dict) -> dict:
         'winTime': str(record.get('winTime') or record.get('winAt') or record.get('createTime') or ''),
         'useStatus': str(record.get('useStatus') or ''),
         'lxWord': str(record.get('lxWord') or ''),
+    }
+
+
+_WORD_PATTERNS = (
+    re.compile(r'口令(?:就是|是|为|[:：])\s*[「“"\'『【#＃]*([^\s，。！？、；：,.!?;:"“”\'「」『』（）()【】\[\]{}<>《》#＃]{2,24})'),
+    re.compile(r'(?:谜底|答案)(?:就是|是|为|[:：])\s*[「“"\'『【#＃]*([^\s，。！？、；：,.!?;:"“”\'「」『』（）()【】\[\]{}<>《》#＃]{2,24})'),
+    re.compile(r'(?:口令|谜底|答案)[^「“"\'『【#＃]{0,16}[「“"\'『【#＃]([^」”"\'』】#＃\r\n]{2,24})'),
+    re.compile(r'[#＃]([^\s#＃，。！？、；：,.!?;:"“”\'「」『』（）()【】\[\]{}<>《》]{1,24})[#＃]?'),
+)
+_ALLOWED_WORD_RE = re.compile(r'^[\u4e00-\u9fffA-Za-z0-9]{1,24}$')
+_GENERIC_WORDS = frozenset({'口令', '猜口令', '今日口令', '本期口令', '活动口令', '口令红包', '灵犀口令'})
+
+
+def recognize_kouling_word(text: str, cards: list | None = None) -> dict:
+    """Extract the kouling password from a Lingxi guess-password reply.
+
+    Returns ordered candidates and the chosen word; never invents a word when
+    the reply does not contain one. ``cards`` are raw JSON strings from SSE.
+    """
+    sources = [str(text or '')]
+    for card in cards or []:
+        if isinstance(card, str) and card.strip():
+            sources.append(card)
+    candidates: list[str] = []
+    seen: set[str] = set()
+
+    def add(value) -> None:
+        word = re.sub(r'\s+', '', str(value or '')).strip('「」『』“”"\'#＃【】[]《》')
+        if not (2 <= len(word) <= 24) or word in _GENERIC_WORDS:
+            return
+        if any(ch in word for ch in ('\r', '\n')) or not _ALLOWED_WORD_RE.fullmatch(word):
+            return
+        if word not in seen:
+            seen.add(word)
+            candidates.append(word)
+
+    for source in sources:
+        cleaned = re.sub(r'<[^>]+>', ' ', source).replace('\\n', ' ').strip()
+        for pattern in _WORD_PATTERNS:
+            for match in pattern.finditer(cleaned):
+                add(match.group(1))
+        if not candidates:
+            compact = re.sub(r'\s+', '', cleaned)
+            if 2 <= len(compact) <= 12 and _ALLOWED_WORD_RE.fullmatch(compact) and compact not in _GENERIC_WORDS:
+                add(compact)
+    return {'word': candidates[0] if candidates else '', 'candidates': candidates}
+
+
+def collect_lingxi_chat(auth_code: str, message: str, *, session_id: str = '', max_chars: int = 200_000) -> dict:
+    """Send one plain Lingxi chat message and collect its full text/card reply."""
+    account = Account(auth_code=auth_code, verified=True, session_id=session_id or secrets.token_hex(16))
+    parts: list[str] = []
+    cards: list[str] = []
+    error = ''
+    auth_rejected = False
+    total = 0
+    try:
+        for event in lingxi_chat(account, message):
+            kind = event.get('type')
+            if kind == 'delta':
+                chunk = str(event.get('text', ''))
+                if total < max_chars:
+                    parts.append(chunk)
+                    total += len(chunk)
+            elif kind == 'card' and len(cards) < 4:
+                cards.append(json.dumps(event.get('content'), ensure_ascii=False)[:4000])
+    except LingxiError as exc:
+        auth_rejected = bool(exc.authentication)
+        error = str(exc)
+    except RequestException as exc:
+        error = f'灵犀聊天连接中断（{type(exc).__name__}）'
+    return {
+        'text': ''.join(parts).strip(),
+        'cards': cards,
+        'session_id': account.session_id,
+        'auth_rejected': auth_rejected,
+        'error': error,
     }
 
 

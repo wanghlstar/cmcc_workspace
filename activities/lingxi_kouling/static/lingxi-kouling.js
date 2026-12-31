@@ -220,6 +220,29 @@
       account?.status === 'active' ? '暂无历史获奖记录。' : '请先在账号管理恢复登录。'
     );
 
+    const guess = account?.guess;
+    const guessWord = guess?.word || '';
+    $('kouling-guess-word').textContent = guessWord || '—';
+    const guessMetaParts = [];
+    if (guess?.asked_at) guessMetaParts.push(`猜口令时间：${formatDate(guess.asked_at)}`);
+    if (guess?.status === 'confirmed') guessMetaParts.push('已向灵犀确认');
+    else if (guess?.status === 'recognized') guessMetaParts.push('已识别，未确认');
+    else if (guess?.status === 'confirm_uncertain') guessMetaParts.push('确认回复未完整收到');
+    else if (guess?.status === 'unrecognized') guessMetaParts.push('未能识别，请手动填写');
+    else if (guess?.status === 'manual') guessMetaParts.push('手动指定');
+    else if (guess?.status === 'error') guessMetaParts.push(`失败：${guess.error || '请重试'}`);
+    if (guess?.early_sent_date) guessMetaParts.push(`提前发送：${guess.early_sent_date} ${guess.early_word || ''}`);
+    const earlyStamp = account?.early_target || observation?.early_at;
+    const earlyText = earlyStamp ? `提前发送时间：${formatDate(earlyStamp)}` : '';
+    if (earlyText) guessMetaParts.push(earlyText);
+    $('kouling-guess-meta').textContent = guessMetaParts.length ? guessMetaParts.join(' · ') : '尚未猜口令。';
+    const guessReply = guess?.reply || '';
+    $('kouling-guess-reply').textContent = guessReply ? `灵犀回复：${guessReply}` : '';
+    $('kouling-guess-reply').hidden = !guessReply;
+    if (document.activeElement !== $('kouling-guess-input')) {
+      $('kouling-guess-input').value = guessWord;
+    }
+
     const activeAccount = Boolean(account && account.status === 'active');
     const busy = Boolean(!activeAccount || account.running || posting.has(selected));
     const canClaim = !busy && !account?.pending && (!observation || observation.code === 'SUCCESS');
@@ -228,6 +251,8 @@
     );
 
     $('kouling-refresh').disabled = !activeAccount || posting.has(selected);
+    $('kouling-guess').disabled = !activeAccount || posting.has(selected);
+    $('kouling-guess-save').disabled = !activeAccount || posting.has(selected);
     $('kouling-recheck').disabled = !activeAccount || posting.has(selected);
     $('kouling-claim').disabled = !canClaim;
     $('kouling-claim').textContent = account?.running
@@ -358,6 +383,18 @@
 
   $('kouling-account-select').addEventListener('change', event => select(event.target.value));
   $('kouling-refresh').addEventListener('click', () => void refresh(selected));
+  $('kouling-guess').addEventListener('click', () => void run('guess', false));
+  $('kouling-guess-save').addEventListener('click', async () => {
+    const word = $('kouling-guess-input').value.trim();
+    if (!word || !selected) return;
+    try {
+      const result = await api('/guess-word', { id: selected, word });
+      feedback(result.message || `已保存口令「${word}」。`);
+      await load();
+    } catch (error) {
+      feedback(error.message, true);
+    }
+  });
   $('kouling-recheck').addEventListener('click', () => void refresh(selected));
   $('kouling-claim').addEventListener('click', () => void run('claim', false));
   $('kouling-burst').addEventListener('click', () => void run('burst', false));

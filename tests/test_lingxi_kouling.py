@@ -765,3 +765,140 @@ class KoulingHostIntegrationTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class KoulingGuessTests(unittest.TestCase):
+    def test_recognize_kouling_word_extracts_common_reply_shapes(self):
+        from activities.lingxi_kouling.client import recognize_kouling_word
+
+        cases = [
+            ('今日口令是「钟声迎新年」，快来参与吧！', '钟声迎新年'),
+            ('口令是钟声迎新年', '钟声迎新年'),
+            ('口令：钟声迎新年', '钟声迎新年'),
+            ('谜底：钟声迎新年', '钟声迎新年'),
+            ('#钟声迎新年#', '钟声迎新年'),
+            ('钟声迎新年', '钟声迎新年'),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(recognize_kouling_word(text)['word'], expected)
+        self.assertEqual(recognize_kouling_word('你好呀，今天也要开心哦。')['word'], '')
+        card = json.dumps({'text': '今日口令为钟声迎新年'}, ensure_ascii=False)
+        self.assertEqual(recognize_kouling_word('', [card])['word'], '钟声迎新年')
+
+    def test_guess_flow_sends_guess_then_confirm_and_saves_word(self):
+        from activities.lingxi_kouling.scheduler import KoulingScheduler
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        storage = DatabaseLoginStorage(
+            Path(temp.name) / 'state.sqlite3',
+            protect=lambda v: b'enc:' + v,
+            unprotect=lambda v: v.removeprefix(b'enc:'),
+        )
+        clock = datetime(2026, 12, 1, 9, 30, tzinfo=SHANGHAI)
+        sent = []
+
+        def chat_sender(token, message, session_id=''):
+            sent.append((token, message, session_id))
+            if message == '猜口令':
+                return {'text': '今日口令是「钟声迎新年」，祝你好运！', 'cards': [], 'session_id': 'sid-1', 'auth_rejected': False, 'error': ''}
+            return {'text': '已收到口令', 'cards': [], 'session_id': session_id, 'auth_rejected': False, 'error': ''}
+
+        scheduler = KoulingScheduler(
+            lambda: [{'id': 'acc-1', 'name': '主号', 'phone_masked': '138****0001', 'status': 'active'}],
+            lambda _lid: FakeKoulingClient(None),
+            lambda _lid: 'chat-token',
+            storage,
+            lingxi_token_invalidate=lambda _lid, _tok: None,
+            now=lambda: clock,
+            chat_sender=chat_sender,
+        )
+        self.addCleanup(scheduler.shutdown)
+        scheduler._guess('acc-1', automatic=True)
+
+        self.assertEqual(
+            sent,
+            [('chat-token', '猜口令', ''), ('chat-token', '口令是钟声迎新年', 'sid-1')],
+        )
+        guess = scheduler.data['guesses']['acc-1']
+        self.assertEqual(guess['word'], '钟声迎新年')
+        self.assertEqual(guess['status'], 'confirmed')
+        self.assertIn('钟声迎新年', guess['reply'])
+        self.assertEqual(guess['asked_date'], '2026-12-01')
+
+    def test_early_tick_triggers_at_0950_from_can_advance_and_sends_guessed_word(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        storage = DatabaseLoginStorage(
+            Path(temp.name) / 'state.sqlite3',
+            protect=lambda v: b'enc:' + v,
+            unprotect=lambda v: v.removeprefix(b'enc:'),
+        )
+        clock = datetime(2026, 12, 1, 9, 0, tzinfo=SHANGHAI)
+        sent_words = []
+
+        class Script:
+            @contextmanager
+            def connect(self):
+                yield self
+
+            def observe(self, *, refresh_config=True):
+                return {
+                    'component_id': 'cmp-001',
+                    'code': 'HAVE_NEW_OUT_TIME',
+                    'data': {},
+                    'history': [{'id': 'old-1', 'prizeName': '旧奖品'}],
+                    'campaign': {'title': '灵犀口令红包', 'component_id': 'cmp-001', 'rules': '规则'},
+                }
+
+            def query_word(self, component_id):
+                return 'WON', {
+                    'lxWord': '钟声迎新年',
+                    'winRecords': [{'id': 'new-1', 'prizeName': '2元话费券'}],
+                }
+
+            def history_records(self):
+                return [{'id': 'old-1', 'prizeName': '旧奖品'}, {'id': 'new-1', 'prizeName': '2元话费券'}]
+
+            def send_chat_once(self, auth_code, word, *, before_submit=None, timeout=(10, 30)):
+                if before_submit is not None:
+                    before_submit()
+                sent_words.append(word)
+                return ChatSendResult(status_code=200)
+
+        scheduler = KoulingScheduler(
+            lambda: [{'id': 'acc-1', 'name': '主号', 'phone_masked': '138****0001', 'status': 'active'}],
+            lambda _lid: Script(),
+            lambda _lid: 'chat-token',
+            storage,
+            lingxi_token_invalidate=lambda _lid, _tok: None,
+            now=lambda: clock,
+            chat_sender=lambda _t, _m: {'text': '', 'cards': [], 'auth_rejected': False, 'error': ''},
+        )
+        self.addCleanup(scheduler.shutdown)
+        scheduler._change(
+            lambda data: (
+                data['observations'].__setitem__(
+                    'acc-1',
+                    {'code': 'CAN_ADVANCE', 'early_at': '2026-12-02T09:50:00+08:00', 'state_label': '今日无口令'},
+                ),
+                data['guesses'].__setitem__('acc-1', {'word': '钟声迎新年', 'status': 'confirmed', 'asked_date': '2026-12-01'}),
+            )
+        )
+
+        queued = []
+        with patch.object(scheduler, 'queue', side_effect=lambda *a, **kw: queued.append((a, kw))):
+            clock = datetime(2026, 12, 1, 8, 0, 0, tzinfo=SHANGHAI)
+            scheduler.tick()
+            self.assertEqual(queued, [])
+
+            clock = datetime(2026, 12, 2, 9, 50, 0, tzinfo=SHANGHAI)
+            scheduler.tick()
+            self.assertEqual(queued, [(('acc-1', 'early'), {'automatic': True})])
+
+        scheduler._early_claim('acc-1', automatic=True)
+        self.assertEqual(sent_words, ['钟声迎新年'])
+        self.assertEqual(scheduler.data['guesses']['acc-1']['early_sent_date'], '2026-12-02')
+        self.assertEqual(scheduler.data['records']['acc-1'][0]['state'], 'completed')
+        self.assertIn('2元话费券', scheduler.data['records']['acc-1'][0]['message'])

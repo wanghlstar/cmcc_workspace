@@ -125,7 +125,7 @@ def register(app, credentials, accounts, storage):
         payload = request.get_json(silent=True)
         if (
             not isinstance(payload, dict)
-            or payload.get('kind') not in {'refresh', 'prepare', 'claim', 'burst'}
+            or payload.get('kind') not in {'refresh', 'prepare', 'guess', 'claim', 'burst'}
             or (payload.get('id') is not None and not isinstance(payload['id'], str))
             or (payload['kind'] == 'refresh' and not payload.get('id'))
         ):
@@ -135,6 +135,14 @@ def register(app, credentials, accounts, storage):
     @blueprint.post('/api/lingxi-kouling/settings')
     def settings():
         return jsonify(controller.scheduler.settings(request.get_json(silent=True)))
+
+    @blueprint.post('/api/lingxi-kouling/guess-word')
+    def guess_word():
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or not isinstance(payload.get('id'), str) or not payload['id']:
+            raise CheckinError('请选择共享账号并填写识别到的口令。', 'INVALID_OPERATION', 400)
+        result = controller.scheduler.set_guess_word(payload['id'], payload.get('word'))
+        return jsonify(result)
 
     app.register_blueprint(blueprint)
     return controller

@@ -27,6 +27,16 @@ class SuperDoubleTests(unittest.TestCase):
     def test_non_business_coupon_is_not_activated(self):
         self.assertIsNone(activate_super_double(lambda: {}, {'prizeCategory': 'FLOW'}))
 
+    def test_forced_activation_runs_even_without_business_coupon_category(self):
+        FakeDiy.calls = []
+        FakeDiy.remain = 1
+        FakeDiy.lottery = {'code': 'SUCCESS', 'data': [{'prizeName': '第31天5元话费兑换券'}]}
+        with patch('activities.diy.client.DiyClient', FakeDiy):
+            result = activate_super_double(lambda: {}, {}, force=True)
+        self.assertEqual(result['state'], 'activated')
+        self.assertIn('第31天5元话费兑换券', result['message'])
+        self.assertIn(('/qwhdhub/diyLottery/lotterySafely/YhBAT90-0CdD6RFzzk5E', 'GET', None, True), FakeDiy.calls)
+
     def test_business_coupon_claims_auto_lottery_and_returns_prize_name(self):
         FakeDiy.calls = []
         FakeDiy.remain = 1

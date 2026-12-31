@@ -213,6 +213,24 @@ class CheckinProtocolTests(unittest.TestCase):
         self.assertTrue(writes[0].endswith('/mark31/domark'))
         self.assertTrue(writes[1].endswith('/mark31/taskAward/310084'))
 
+    def test_full_month_day31_reward_triggers_super_double_activation_even_without_prize_detail(self):
+        session = ProtocolSession(signed=True)
+        session.accumulate_times = 31
+        session.accumulate_items = [
+            {'id': str(313000 + day), 'order': str(day), 'num': str(day), 'status': '1'} for day in range(1, 31)
+        ] + [{'id': '313025', 'order': '31', 'num': '31', 'status': '2'}]
+        session.award_prizes['313025'] = {}
+        with patch('features.checkin.client.activate_super_double', return_value={
+                'state': 'activated', 'message': '已自动激活签到奖励：第31天5元话费兑换券'}) as activate:
+            result = self.client(session).signin()
+        self.assertEqual(result['state'], 'already_signed')
+        self.assertIn('累计签到31天领取31天奖励', result['message'])
+        self.assertIn('第31天5元话费兑换券', result['message'])
+        activate.assert_called_once()
+        self.assertEqual(activate.call_args.kwargs, {'force': True})
+        awards = [call for call in session.calls if '/mark31/taskAward/' in call[1]]
+        self.assertEqual([call[1].rsplit('/', 1)[-1] for call in awards], ['313025'])
+
     def test_flash_will_not_send_early(self):
         session = ProtocolSession(now=NOW-1000)
         result = self.client(session).flash(FLASH_PRODUCT)

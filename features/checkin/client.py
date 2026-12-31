@@ -87,9 +87,16 @@ def _official_url(value, base=ENTRY, *, source='活动认证'):
 def _accumulate_claimable(month, count):
     if count is None:
         return []
+    tasks = [item for item in month.get('accumulateTaskInfo') or [] if isinstance(item, dict)]
+    last_day = 0
+    for item in tasks:
+        try:
+            last_day = max(last_day, int(item.get('num', item.get('order')) or 0))
+        except (TypeError, ValueError):
+            continue
     items = []
-    for item in month.get('accumulateTaskInfo') or []:
-        if not isinstance(item, dict) or str(item.get('status') or '') == '1':
+    for item in tasks:
+        if str(item.get('status') or '') == '1':
             continue
         task_id = str(item.get('id') or '')
         if not task_id.isdigit():
@@ -100,7 +107,10 @@ def _accumulate_claimable(month, count):
         except (TypeError, ValueError):
             continue
         if days > 0 and days <= count and lack <= 0:
-            items.append({'id': task_id, 'days': days})
+            entry = {'id': task_id, 'days': days}
+            if last_day >= 28 and days == last_day:
+                entry['full_month'] = True
+            items.append(entry)
     return sorted(items, key=lambda item: (item['days'], item['id']))
 
 
@@ -426,13 +436,16 @@ class CheckinClient:
             claim = {'days': days, 'task_id': task_id, 'state': 'claimed',
                      'name': str(prize.get('prizeName') or prize.get('name') or '')}
             claims.append(claim)
-            activation = activate_super_double(self.credentials_provider, prize)
+            full_month = bool(item.get('full_month'))
+            business = str(prize.get('prizeCategory') or '') == 'BUSINESS_COUPON'
+            activation = activate_super_double(
+                self.credentials_provider, prize, force=full_month) if full_month or business else None
             if activation:
                 claim['activation'] = activation
                 if activation.get('state') != 'activated':
                     claim['state'] = 'needs_activation'
                     break
-                if str(prize.get('prizeCategory') or '') == 'BUSINESS_COUPON':
+                if business or full_month:
                     break
         return claims
 

@@ -6,8 +6,9 @@ ENTRY = ('https://wx.10086.cn/qwhdhub/diy-client/1126121356'
 COMPONENT = 'YhBAT90-0CdD6RFzzk5E'
 
 
-def activate_super_double(credentials_provider, prize):
-    if not isinstance(prize, dict) or str(prize.get('prizeCategory') or '') != 'BUSINESS_COUPON':
+def activate_super_double(credentials_provider, prize, *, force=False):
+    prize = prize if isinstance(prize, dict) else {}
+    if not force and str(prize.get('prizeCategory') or '') != 'BUSINESS_COUPON':
         return None
     from activities.diy.client import DiyClient, DiyError, read_code
 

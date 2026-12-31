@@ -19,9 +19,20 @@ export interface KoulingObservation {
   word?: string;
   preview_word?: string;
   next_hint?: string;
+  early_at?: string;
   queried_at?: string;
   win_records?: KoulingPrize[];
   history_records?: KoulingPrize[];
+}
+
+export interface KoulingGuess {
+  word?: string;
+  status?: string;
+  reply?: string;
+  asked_at?: string;
+  early_sent_date?: string;
+  early_word?: string;
+  error?: string;
 }
 
 export interface KoulingSavedWord {
@@ -42,6 +53,8 @@ export interface KoulingAccount {
   pending_detail?: { word?: string };
   running?: boolean;
   refreshing?: boolean;
+  guess?: KoulingGuess;
+  early_target?: string;
 }
 
 export interface KoulingSettings {
@@ -60,7 +73,7 @@ export interface KoulingStatus {
   server_time?: string;
 }
 
-export type KoulingRunKind = 'refresh' | 'prepare' | 'claim' | 'burst';
+export type KoulingRunKind = 'refresh' | 'prepare' | 'guess' | 'claim' | 'burst';
 
 export function fetchKoulingStatus() {
   return apiRequest<KoulingStatus>('/api/lingxi-kouling/status');
@@ -75,5 +88,11 @@ export function runKouling(kind: KoulingRunKind, id: string | null) {
 export function saveKoulingSettings(payload: KoulingSettings) {
   return apiRequest<{ message?: string }>('/api/lingxi-kouling/settings', {
     body: payload,
+  });
+}
+
+export function saveKoulingGuessWord(id: string, word: string) {
+  return apiRequest<{ word?: string; message?: string }>('/api/lingxi-kouling/guess-word', {
+    body: { id, word },
   });
 }

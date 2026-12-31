@@ -26,6 +26,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   fetchKoulingStatus,
   runKouling,
+  saveKoulingGuessWord,
   saveKoulingSettings,
 } from '../../api/kouling';
 import type {
@@ -105,6 +106,7 @@ export function KoulingPage() {
   const [submitTime, setSubmitTime] = useState(DEFAULT_SETTINGS.submit_time);
   const [repeatCount, setRepeatCount] = useState<number | null>(DEFAULT_SETTINGS.repeat_count);
   const [interval, setIntervalValue] = useState<number | null>(DEFAULT_SETTINGS.interval);
+  const [guessInput, setGuessInput] = useState('');
   const selectedRef = useRef('');
   const postingRef = useRef(new Set<string>());
   const refreshRef = useRef<(id: string) => void>(() => undefined);
@@ -222,6 +224,26 @@ export function KoulingPage() {
   const cfg = { ...DEFAULT_SETTINGS, ...(model?.settings ?? {}) };
   const observation = account?.observation;
   const savedWord = account?.saved_word;
+  const guess = account?.guess;
+  const guessWord = guess?.word || '';
+  const earlyStamp = account?.early_target || observation?.early_at || '';
+
+  useEffect(() => {
+    setGuessInput(guessWord);
+  }, [selected, guessWord]);
+
+  const saveGuessWord = async () => {
+    const word = guessInput.trim();
+    if (!word || !selected) return;
+    setError('');
+    try {
+      const result = await saveKoulingGuessWord(selected, word);
+      setFeedback(result.message || `已保存口令「${word}」。`);
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '保存口令失败。');
+    }
+  };
   const badge = badgeMeta(account);
   const displayWord =
     observation?.word || savedWord?.word || observation?.preview_word || '';
@@ -305,6 +327,14 @@ export function KoulingPage() {
                 onClick={() => void refresh(selected)}
               >
                 刷新取词
+              </Button>
+              <Button
+                icon={<SearchOutlined />}
+                disabled={!active || posting.includes(selected)}
+                loading={posting.includes(selected)}
+                onClick={() => void run('guess')}
+              >
+                猜口令
               </Button>
               <Button icon={<SettingOutlined />} onClick={openSettings}>
                 自动设置
@@ -428,6 +458,65 @@ export function KoulingPage() {
                     </Button>
                   </Space>
                 </Flex>
+              </Flex>
+            </Card>
+
+            <Card
+              size="small"
+              title="猜口令（识别口令）"
+              extra={
+                earlyStamp ? (
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    提前发送：{formatDate(earlyStamp)}
+                  </Text>
+                ) : null
+              }
+            >
+              <Flex vertical gap={8}>
+                <Text type="secondary" style={{ fontSize: 12.5 }}>
+                  猜口令日自动向灵犀发送“猜口令”，识别回复中的口令并发送“口令是…”确认；口令日到点自动提前发送。
+                </Text>
+                <Flex align="center" gap={8} wrap>
+                  <Text>识别到的口令：</Text>
+                  <Text strong>{guessWord || '—'}</Text>
+                  {guess?.status === 'confirmed' && <Tag color="success">已向灵犀确认</Tag>}
+                  {guess?.status === 'recognized' && <Tag color="blue">已识别</Tag>}
+                  {guess?.status === 'confirm_uncertain' && <Tag color="warning">确认回复未完整收到</Tag>}
+                  {guess?.status === 'unrecognized' && <Tag color="error">未能识别，请手动填写</Tag>}
+                  {guess?.status === 'manual' && <Tag>手动指定</Tag>}
+                  {guess?.status === 'error' && <Tag color="error">失败：{guess.error || '请重试'}</Tag>}
+                  {guess?.early_sent_date && (
+                    <Tag color="cyan">
+                      已提前发送：{guess.early_sent_date} {guess.early_word || ''}
+                    </Tag>
+                  )}
+                </Flex>
+                {guess?.asked_at && (
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    猜口令时间：{formatDate(guess.asked_at)}
+                  </Text>
+                )}
+                {guess?.reply && (
+                  <Text type="secondary" style={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>
+                    灵犀回复：{guess.reply}
+                  </Text>
+                )}
+                <Space wrap>
+                  <Input
+                    style={{ width: 220 }}
+                    maxLength={24}
+                    value={guessInput}
+                    placeholder="识别失败时手动填写口令"
+                    onChange={(event) => setGuessInput(event.target.value)}
+                  />
+                  <Button
+                    size="small"
+                    disabled={!active || posting.includes(selected) || !guessInput.trim()}
+                    onClick={() => void saveGuessWord()}
+                  >
+                    使用此口令
+                  </Button>
+                </Space>
               </Flex>
             </Card>
 

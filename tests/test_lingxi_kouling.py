@@ -847,6 +847,8 @@ class KoulingGuessTests(unittest.TestCase):
         self.assertEqual(guess['status'], 'confirmed')
         self.assertEqual(len(guess['options']), 2)
         self.assertIn('1月5日', guess['confirm_reply'])
+        self.assertEqual(guess['early_target'], '2027-01-05T09:50:00+08:00')
+        self.assertEqual(scheduler.data['early_targets']['acc-1'], '2027-01-05T09:50:00+08:00')
 
     def test_guess_flow_sends_guess_then_confirm_and_saves_word(self):
         from activities.lingxi_kouling.scheduler import KoulingScheduler

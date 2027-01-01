@@ -41,7 +41,7 @@ LOGIN_RETRY_CODES = frozenset({'APP_LOGIN_REQUIRED', 'ACTIVITY_LOGIN_REQUIRED', 
 DEFAULT_CAMPAIGN = {'title': '灵犀口令红包', 'component_id': '', 'rules': ''}
 _HHMMSS_RE = re.compile(r'^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$')
 _CN_TIME_RE = re.compile(
-    r'(?:(\d{4})\s*年)?\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日\s*(\d{1,2})\s*[:：]\s*(\d{2})(?:\s*[:：]\s*(\d{2}))?'
+    r'(?:(\d{4})\s*年)?\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日[】\]\s]*(\d{1,2})\s*[:：]\s*(\d{2})(?:\s*[:：]\s*(\d{2}))?'
 )
 _RELEASE_HINT_KEYS = ('nextReleaseText', 'nextStartTime', 'nextTime', 'startTime', 'publishTime', 'tip', 'msg', 'notice')
 
@@ -732,6 +732,10 @@ class KoulingScheduler:
             'confirm_reply': str(reply.get('text') or '')[:1000],
             'confirmed_at': self.now().isoformat(),
         }
+        early_hint = _parse_release_time(self.now(), state['confirm_reply'])
+        if early_hint is not None and early_hint > self.now() - timedelta(minutes=1):
+            state['early_target'] = early_hint.isoformat()
+            self._change(lambda data: data['early_targets'].__setitem__(login_id, early_hint.isoformat()))
         self._save_guess(login_id, state)
         suffix = '' if not error else '（确认回复未完整收到，口令已保存）'
         self._record(login_id, 'guessed', f'已选择口令「{word}」并发送“{return_text}”{suffix}。', code='GUESSED')
@@ -812,6 +816,10 @@ class KoulingScheduler:
             )
             if confirm.get('auth_rejected'):
                 self.lingxi_token_invalidate(login_id, token)
+            early_hint = _parse_release_time(self.now(), str(confirm.get('text') or ''))
+            if early_hint is not None and early_hint > self.now() - timedelta(minutes=1):
+                state['early_target'] = early_hint.isoformat()
+                self._change(lambda data: data['early_targets'].__setitem__(login_id, early_hint.isoformat()))
             self._save_guess(login_id, state)
             suffix = '' if confirm_ok else '（确认回复未完整收到，口令已保存）'
             self._record(

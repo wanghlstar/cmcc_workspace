@@ -706,6 +706,37 @@ class KoulingScheduler:
     def _save_guess(self, login_id: str, state: dict) -> None:
         self._change(lambda data: data['guesses'].__setitem__(login_id, {**data['guesses'].get(login_id, {}), **state}))
 
+    def select_guess_option(self, login_id: str, text) -> dict:
+        if login_id not in {a['id'] for a in self.accounts() if a['status'] == 'active'}:
+            raise CheckinError('请选择有效共享账号。', 'ACCOUNT_MISSING', 404)
+        guess = deepcopy(self.data['guesses'].get(login_id)) or {}
+        options = guess.get('options') or []
+        option = next((item for item in options if isinstance(item, dict) and item.get('text') == text), None)
+        if option is None:
+            raise CheckinError('请选择官方给出的候选口令。', 'INVALID_WORD', 400)
+        word = str(option.get('text') or '').strip()
+        return_text = str(option.get('returnText') or option.get('return_text') or '').strip() or f'口令是{word}'
+        token = self._resolve_lingxi_token(login_id)
+        sid = str(guess.get('session_id') or '')
+        try:
+            reply = self.chat_sender(token, return_text, session_id=sid) if sid else self.chat_sender(token, return_text)
+        except TypeError:
+            reply = self.chat_sender(token, return_text)
+        if reply.get('auth_rejected'):
+            self.lingxi_token_invalidate(login_id, token)
+            raise CheckinError('灵犀鉴权被拒绝，请刷新账号后重试。', 'LINGXI_AUTH_REQUIRED', 401)
+        error = str(reply.get('error') or '')
+        state = {
+            'word': word,
+            'status': 'confirmed' if not error else 'confirm_uncertain',
+            'confirm_reply': str(reply.get('text') or '')[:1000],
+            'confirmed_at': self.now().isoformat(),
+        }
+        self._save_guess(login_id, state)
+        suffix = '' if not error else '（确认回复未完整收到，口令已保存）'
+        self._record(login_id, 'guessed', f'已选择口令「{word}」并发送“{return_text}”{suffix}。', code='GUESSED')
+        return {'word': word, 'message': f'已发送“{return_text}”。'}
+
     def set_guess_word(self, login_id: str, word) -> dict:
         if login_id not in {a['id'] for a in self.accounts() if a['status'] == 'active'}:
             raise CheckinError('请选择有效共享账号。', 'ACCOUNT_MISSING', 404)
@@ -742,12 +773,15 @@ class KoulingScheduler:
                 raise CheckinError(reply.get('error') or '未收到灵犀猜口令回复。', 'UPSTREAM_EMPTY', 502)
             recognized = recognize_kouling_word(text, cards)
             word = recognized['word']
+            options = recognized.get('options') or []
             state = {
                 'asked_date': today,
                 'asked_at': self.now().isoformat(),
                 'reply': text[:4000],
-                'cards': [c[:2000] for c in cards[:4]],
+                'cards': [c[:12000] for c in cards[:4]],
                 'candidates': recognized['candidates'][:8],
+                'options': options[:8],
+                'session_id': str(reply.get('session_id') or ''),
                 'word': word,
                 'status': 'recognized' if word else 'unrecognized',
             }
@@ -761,10 +795,12 @@ class KoulingScheduler:
                 )
                 return
             sid = str(reply.get('session_id') or '')
+            state['session_id'] = sid
+            confirm_text = str(recognized.get('return_text') or '').strip() or f'口令是{word}'
             try:
-                confirm = self.chat_sender(token, f'口令是{word}', session_id=sid) if sid else self.chat_sender(token, f'口令是{word}')
+                confirm = self.chat_sender(token, confirm_text, session_id=sid) if sid else self.chat_sender(token, confirm_text)
             except TypeError:
-                confirm = self.chat_sender(token, f'口令是{word}')
+                confirm = self.chat_sender(token, confirm_text)
             confirm_ok = not confirm.get('error') and not confirm.get('auth_rejected')
             state.update(
                 {
@@ -781,7 +817,7 @@ class KoulingScheduler:
             self._record(
                 login_id,
                 'guessed',
-                f'猜口令完成：已识别口令「{word}」并发送“口令是{word}”{suffix}。',
+                f'猜口令完成：已识别口令「{word}」并发送“{confirm_text}”{suffix}。',
                 code='GUESSED',
             )
             if automatic:

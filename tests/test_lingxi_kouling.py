@@ -786,6 +786,68 @@ class KoulingGuessTests(unittest.TestCase):
         card = json.dumps({'text': '今日口令为钟声迎新年'}, ensure_ascii=False)
         self.assertEqual(recognize_kouling_word('', [card])['word'], '钟声迎新年')
 
+    def test_card_password_packet_is_recognized_with_official_return_text(self):
+        from activities.lingxi_kouling.client import recognize_kouling_word
+
+        card = json.dumps({
+            'cardNumber': 'CardPasswordPacket',
+            'data': {'pwdList': [
+                {'text': '小寒寻梅去', 'barType': 4, 'returnText': '口令是小寒寻梅去'},
+                {'text': '小寒赏雪景', 'barType': 4, 'returnText': '口令是小寒赏雪景'},
+            ]},
+        }, ensure_ascii=False)
+        rec = recognize_kouling_word('小寒节气一到，天气虽然冷飕飕的。', [card])
+        self.assertEqual(rec['word'], '小寒寻梅去')
+        self.assertEqual(rec['return_text'], '口令是小寒寻梅去')
+        self.assertEqual(rec['candidates'], ['小寒寻梅去', '小寒赏雪景'])
+        self.assertEqual(len(rec['options']), 2)
+
+    def test_guess_uses_card_return_text_and_saves_options(self):
+        from activities.lingxi_kouling.scheduler import KoulingScheduler
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        storage = DatabaseLoginStorage(
+            Path(temp.name) / 'state.sqlite3',
+            protect=lambda v: b'enc:' + v,
+            unprotect=lambda v: v.removeprefix(b'enc:'),
+        )
+        clock = datetime(2027, 1, 4, 9, 30, tzinfo=SHANGHAI)
+        sent = []
+        card = json.dumps({
+            'cardNumber': 'CardPasswordPacket',
+            'data': {'pwdList': [
+                {'text': '小寒寻梅去', 'barType': 4, 'returnText': '口令是小寒寻梅去'},
+                {'text': '小寒赏雪景', 'barType': 4, 'returnText': '口令是小寒赏雪景'},
+            ]},
+        }, ensure_ascii=False)
+
+        def chat_sender(token, message, session_id=''):
+            sent.append((message, session_id))
+            if message == '猜口令':
+                return {'text': '小寒节气一到', 'cards': [card], 'session_id': 'sid-card',
+                        'auth_rejected': False, 'error': ''}
+            return {'text': '太准啦，就是【小寒寻梅去】，您已获得【1月5日】9:50提前入场资格',
+                    'cards': [], 'session_id': session_id, 'auth_rejected': False, 'error': ''}
+
+        scheduler = KoulingScheduler(
+            lambda: [{'id': 'acc-1', 'name': '主号', 'phone_masked': '138****0001', 'status': 'active'}],
+            lambda _lid: FakeKoulingClient(None),
+            lambda _lid: 'chat-token',
+            storage,
+            lingxi_token_invalidate=lambda _lid, _tok: None,
+            now=lambda: clock,
+            chat_sender=chat_sender,
+        )
+        self.addCleanup(scheduler.shutdown)
+        scheduler._guess('acc-1', automatic=True)
+        self.assertEqual(sent, [('猜口令', ''), ('口令是小寒寻梅去', 'sid-card')])
+        guess = scheduler.data['guesses']['acc-1']
+        self.assertEqual(guess['word'], '小寒寻梅去')
+        self.assertEqual(guess['status'], 'confirmed')
+        self.assertEqual(len(guess['options']), 2)
+        self.assertIn('1月5日', guess['confirm_reply'])
+
     def test_guess_flow_sends_guess_then_confirm_and_saves_word(self):
         from activities.lingxi_kouling.scheduler import KoulingScheduler
 

@@ -25,10 +25,17 @@ export interface KoulingObservation {
   history_records?: KoulingPrize[];
 }
 
+export interface KoulingGuessOption {
+  text?: string;
+  return_text?: string;
+}
+
 export interface KoulingGuess {
   word?: string;
   status?: string;
   reply?: string;
+  confirm_reply?: string;
+  options?: KoulingGuessOption[];
   asked_at?: string;
   early_sent_date?: string;
   early_word?: string;
@@ -94,5 +101,11 @@ export function saveKoulingSettings(payload: KoulingSettings) {
 export function saveKoulingGuessWord(id: string, word: string) {
   return apiRequest<{ word?: string; message?: string }>('/api/lingxi-kouling/guess-word', {
     body: { id, word },
+  });
+}
+
+export function selectKoulingGuess(id: string, text: string) {
+  return apiRequest<{ message?: string }>('/api/lingxi-kouling/guess-select', {
+    body: { id, text },
   });
 }

@@ -28,6 +28,7 @@ import {
   runKouling,
   saveKoulingGuessWord,
   saveKoulingSettings,
+  selectKoulingGuess,
 } from '../../api/kouling';
 import type {
   KoulingAccount,
@@ -500,6 +501,41 @@ export function KoulingPage() {
                   <Text type="secondary" style={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>
                     灵犀回复：{guess.reply}
                   </Text>
+                )}
+                {guess?.confirm_reply && (
+                  <Text type="secondary" style={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>
+                    确认回复：{guess.confirm_reply}
+                  </Text>
+                )}
+                {(guess?.options?.length ?? 0) > 1 && (
+                  <Space wrap size={4}>
+                    <Text type="secondary" style={{ fontSize: 12 }}>
+                      官方候选：
+                    </Text>
+                    {guess?.options?.map((option) => (
+                      <Button
+                        key={option.text}
+                        size="small"
+                        type={option.text === guessWord ? 'primary' : 'default'}
+                        disabled={!active || posting.includes(selected) || !option.text}
+                        onClick={() => {
+                          const text = option.text;
+                          if (!text) return;
+                          setError('');
+                          void selectKoulingGuess(selected, text)
+                            .then((result) => {
+                              setFeedback(result.message || `已发送“${text}”。`);
+                              return load();
+                            })
+                            .catch((cause) => {
+                              setError(cause instanceof Error ? cause.message : '发送候选口令失败。');
+                            });
+                        }}
+                      >
+                        {option.text}
+                      </Button>
+                    ))}
+                  </Space>
                 )}
                 <Space wrap>
                   <Input

@@ -195,11 +195,49 @@ _ALLOWED_WORD_RE = re.compile(r'^[\u4e00-\u9fffA-Za-z0-9]{1,24}$')
 _GENERIC_WORDS = frozenset({'口令', '猜口令', '今日口令', '本期口令', '活动口令', '口令红包', '灵犀口令'})
 
 
+def _parse_card_dict(card):
+    if isinstance(card, dict):
+        return card
+    if isinstance(card, str) and card.strip():
+        try:
+            parsed = json.loads(card)
+        except ValueError:
+            return None
+        if isinstance(parsed, str):
+            try:
+                parsed = json.loads(parsed)
+            except ValueError:
+                return None
+        return parsed if isinstance(parsed, dict) else None
+    return None
+
+
+def kouling_from_card(card) -> dict:
+    """Read the official CardPasswordPacket option list, if present."""
+    parsed = _parse_card_dict(card)
+    if not parsed or str(parsed.get('cardNumber') or '') != 'CardPasswordPacket':
+        return {}
+    data = parsed.get('data') if isinstance(parsed.get('data'), dict) else {}
+    options = data.get('pwdList') if isinstance(data.get('pwdList'), list) else []
+    choices, words = [], []
+    for option in options:
+        if not isinstance(option, dict):
+            continue
+        text = str(option.get('text') or '').strip()
+        return_text = str(option.get('returnText') or '').strip()
+        if text and text not in words:
+            words.append(text)
+            choices.append({'text': text, 'return_text': return_text})
+    return {'word': words[0] if words else '',
+            'return_text': choices[0]['return_text'] if choices else '',
+            'candidates': words, 'options': choices}
+
+
 def recognize_kouling_word(text: str, cards: list | None = None) -> dict:
     """Extract the kouling password from a Lingxi guess-password reply.
 
-    Returns ordered candidates and the chosen word; never invents a word when
-    the reply does not contain one. ``cards`` are raw JSON strings from SSE.
+    Official CardPasswordPacket options take priority; plain text/card content
+    is scanned as a fallback. Never invents a word when none is present.
     """
     sources = [str(text or '')]
     for card in cards or []:
@@ -207,6 +245,8 @@ def recognize_kouling_word(text: str, cards: list | None = None) -> dict:
             sources.append(card)
     candidates: list[str] = []
     seen: set[str] = set()
+    return_text = ''
+    options: list[dict] = []
 
     def add(value) -> None:
         word = re.sub(r'\s+', '', str(value or '')).strip('「」『』“”"\'#＃【】[]《》')
@@ -218,6 +258,17 @@ def recognize_kouling_word(text: str, cards: list | None = None) -> dict:
             seen.add(word)
             candidates.append(word)
 
+    for card in cards or []:
+        card_info = kouling_from_card(card)
+        if card_info:
+            return_text = card_info['return_text']
+            options = card_info.get('options') or []
+            for word in card_info['candidates']:
+                add(word)
+            if candidates:
+                return {'word': candidates[0], 'candidates': candidates,
+                        'return_text': return_text, 'options': options}
+
     for source in sources:
         cleaned = re.sub(r'<[^>]+>', ' ', source).replace('\\n', ' ').strip()
         for pattern in _WORD_PATTERNS:
@@ -227,7 +278,8 @@ def recognize_kouling_word(text: str, cards: list | None = None) -> dict:
             compact = re.sub(r'\s+', '', cleaned)
             if 2 <= len(compact) <= 12 and _ALLOWED_WORD_RE.fullmatch(compact) and compact not in _GENERIC_WORDS:
                 add(compact)
-    return {'word': candidates[0] if candidates else '', 'candidates': candidates}
+    return {'word': candidates[0] if candidates else '', 'candidates': candidates,
+            'return_text': return_text, 'options': options}
 
 
 def collect_lingxi_chat(auth_code: str, message: str, *, session_id: str = '', max_chars: int = 200_000) -> dict:
@@ -247,7 +299,7 @@ def collect_lingxi_chat(auth_code: str, message: str, *, session_id: str = '', m
                     parts.append(chunk)
                     total += len(chunk)
             elif kind == 'card' and len(cards) < 4:
-                cards.append(json.dumps(event.get('content'), ensure_ascii=False)[:4000])
+                cards.append(json.dumps(event.get('content'), ensure_ascii=False)[:12000])
     except LingxiError as exc:
         auth_rejected = bool(exc.authentication)
         error = str(exc)

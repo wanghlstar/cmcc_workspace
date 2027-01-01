@@ -136,6 +136,13 @@ def register(app, credentials, accounts, storage):
     def settings():
         return jsonify(controller.scheduler.settings(request.get_json(silent=True)))
 
+    @blueprint.post('/api/lingxi-kouling/guess-select')
+    def guess_select():
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or not isinstance(payload.get('id'), str) or not payload['id']:
+            raise CheckinError('请选择共享账号与候选口令。', 'INVALID_OPERATION', 400)
+        return jsonify(controller.scheduler.select_guess_option(payload['id'], payload.get('text')))
+
     @blueprint.post('/api/lingxi-kouling/guess-word')
     def guess_word():
         payload = request.get_json(silent=True)

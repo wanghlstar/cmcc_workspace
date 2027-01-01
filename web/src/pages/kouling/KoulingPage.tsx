@@ -464,7 +464,18 @@ export function KoulingPage() {
 
             <Card
               size="small"
-              title="猜口令（识别口令）"
+              title={
+                <Space size={8} wrap>
+                  <span>猜口令（识别口令）</span>
+                  <Tag color={guessWord || guess?.status === 'confirmed' ? 'success' : 'default'}>
+                    {guess?.status === 'confirmed' || guess?.early_sent_date
+                      ? '已猜口令 · 已锁定提前资格'
+                      : guessWord
+                        ? '已猜口令'
+                        : '未猜口令'}
+                  </Tag>
+                </Space>
+              }
               extra={
                 earlyStamp ? (
                   <Text type="secondary" style={{ fontSize: 12 }}>

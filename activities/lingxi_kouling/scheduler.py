@@ -1364,8 +1364,7 @@ class KoulingScheduler:
                 continue
             login_id = account['id']
             auto_state = self.data['automatic'].get(login_id, {})
-            if auto_state.get('date') == today and auto_state.get('complete'):
-                continue
+            auto_complete = auto_state.get('date') == today and auto_state.get('complete')
 
             # Phase 0: On 口令日, send the guessed word at the official early-entry time (e.g. 09:50).
             guess = self.data['guesses'].get(login_id) or {}
@@ -1402,6 +1401,9 @@ class KoulingScheduler:
                 if retry_at and now < datetime.fromisoformat(retry_at):
                     continue
                 self.queue(login_id, 'guess', automatic=True)
+                continue
+
+            if auto_complete:
                 continue
 
             # Phase 1: Prefetch kouling word & warm up Lingxi token between fetch_time and submit_time

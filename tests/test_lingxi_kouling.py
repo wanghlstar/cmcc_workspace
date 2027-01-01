@@ -891,6 +891,46 @@ class KoulingGuessTests(unittest.TestCase):
         self.assertIn('钟声迎新年', guess['reply'])
         self.assertEqual(guess['asked_date'], '2026-12-01')
 
+    def test_guess_treats_qualified_reply_as_confirmed_and_keeps_word(self):
+        from activities.lingxi_kouling.scheduler import KoulingScheduler
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        storage = DatabaseLoginStorage(
+            Path(temp.name) / 'state.sqlite3',
+            protect=lambda v: b'enc:' + v,
+            unprotect=lambda v: v.removeprefix(b'enc:'),
+        )
+        clock = datetime(2027, 1, 1, 12, 20, tzinfo=SHANGHAI)
+        sent = []
+
+        def chat_sender(token, message, session_id=''):
+            sent.append(message)
+            if message == '猜口令':
+                return {'text': '您已锁定下期抢先资格，记得【1月5日】9点50来抢！',
+                        'cards': [], 'session_id': 'sid-q', 'auth_rejected': False, 'error': ''}
+            return {'text': '已收到', 'cards': [], 'session_id': session_id, 'auth_rejected': False, 'error': ''}
+
+        scheduler = KoulingScheduler(
+            lambda: [{'id': 'acc-1', 'name': '主号', 'phone_masked': '138****0001', 'status': 'active'}],
+            lambda _lid: FakeKoulingClient(None),
+            lambda _lid: 'chat-token',
+            storage,
+            lingxi_token_invalidate=lambda _lid, _tok: None,
+            now=lambda: clock,
+            chat_sender=chat_sender,
+        )
+        self.addCleanup(scheduler.shutdown)
+        scheduler._change(lambda data: data['guesses'].__setitem__('acc-1', {'word': '小寒寻梅去'}))
+        scheduler._guess('acc-1', automatic=True)
+
+        self.assertEqual(sent, ['猜口令'])
+        guess = scheduler.data['guesses']['acc-1']
+        self.assertEqual(guess['word'], '小寒寻梅去')
+        self.assertEqual(guess['status'], 'confirmed')
+        self.assertEqual(guess['early_target'], '2027-01-05T09:50:00+08:00')
+        self.assertEqual(scheduler.data['early_targets']['acc-1'], '2027-01-05T09:50:00+08:00')
+
     def test_early_tick_triggers_at_0950_from_can_advance_and_sends_guessed_word(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

@@ -41,7 +41,7 @@ LOGIN_RETRY_CODES = frozenset({'APP_LOGIN_REQUIRED', 'ACTIVITY_LOGIN_REQUIRED', 
 DEFAULT_CAMPAIGN = {'title': '灵犀口令红包', 'component_id': '', 'rules': ''}
 _HHMMSS_RE = re.compile(r'^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$')
 _CN_TIME_RE = re.compile(
-    r'(?:(\d{4})\s*年)?\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日[】\]\s]*(\d{1,2})\s*[:：]\s*(\d{2})(?:\s*[:：]\s*(\d{2}))?'
+    r'(?:(\d{4})\s*年)?\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日[】\]\s]*(\d{1,2})\s*[:：点]\s*(\d{1,2})(?:\s*[:：分]\s*(\d{1,2}))?(?:\s*分)?'
 )
 _RELEASE_HINT_KEYS = ('nextReleaseText', 'nextStartTime', 'nextTime', 'startTime', 'publishTime', 'tip', 'msg', 'notice')
 
@@ -790,18 +790,28 @@ class KoulingScheduler:
                 'status': 'recognized' if word else 'unrecognized',
             }
             if not word:
-                locked = ('锁定' in text or '抢先资格' in text) and ('资格' in text or '提前' in text)
-                if locked:
+                qualified = any(
+                    hint in text
+                    for hint in ('锁定', '抢先资格', '提前入场资格', '已获得资格', '已获取资格', '入场资格', '猜对了', '已猜对')
+                )
+                if qualified:
                     existing_word = str((self.data['guesses'].get(login_id) or {}).get('word') or '').strip()
+                    if not existing_word:
+                        saved = self.data['saved_words'].get(login_id) or {}
+                        existing_word = str(saved.get('word') or '').strip()
                     state['word'] = existing_word
-                    state['status'] = 'confirmed' if existing_word else 'recognized'
+                    state['status'] = 'confirmed'
                     state['confirmed_at'] = self.now().isoformat()
                     state['confirm_reply'] = text[:1000]
+                    early_hint = _parse_release_time(self.now(), text)
+                    if early_hint is not None and early_hint > self.now() - timedelta(minutes=1):
+                        state['early_target'] = early_hint.isoformat()
+                        self._change(lambda data: data['early_targets'].__setitem__(login_id, early_hint.isoformat()))
                     self._save_guess(login_id, state)
                     self._record(
                         login_id,
                         'guessed',
-                        '灵犀确认已锁定下期抢先资格，无需重复猜口令。',
+                        f'灵犀确认已获取下期抢先资格，视为已猜口令{f"（口令「{existing_word}」）" if existing_word else ""}。',
                         code='GUESSED',
                     )
                     if automatic:

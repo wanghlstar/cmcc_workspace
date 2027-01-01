@@ -790,6 +790,28 @@ class KoulingScheduler:
                 'status': 'recognized' if word else 'unrecognized',
             }
             if not word:
+                locked = ('锁定' in text or '抢先资格' in text) and ('资格' in text or '提前' in text)
+                if locked:
+                    existing_word = str((self.data['guesses'].get(login_id) or {}).get('word') or '').strip()
+                    state['word'] = existing_word
+                    state['status'] = 'confirmed' if existing_word else 'recognized'
+                    state['confirmed_at'] = self.now().isoformat()
+                    state['confirm_reply'] = text[:1000]
+                    self._save_guess(login_id, state)
+                    self._record(
+                        login_id,
+                        'guessed',
+                        '灵犀确认已锁定下期抢先资格，无需重复猜口令。',
+                        code='GUESSED',
+                    )
+                    if automatic:
+                        self._change(
+                            lambda data: data['prefetch'].__setitem__(
+                                login_id,
+                                {'date': today, 'done': True, 'code': 'CAN_ADVANCE', 'word': existing_word},
+                            )
+                        )
+                    return
                 self._save_guess(login_id, state)
                 self._record(
                     login_id,

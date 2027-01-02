@@ -9,7 +9,7 @@ from threading import RLock
 
 from flask import jsonify, render_template, request
 
-from workspace.accounts.login import AppLoginError, AppLoginSession
+from workspace.accounts.login import APP_IT_HOST, AppLoginError, AppLoginSession
 from workspace.http_transport import requests
 from workspace.ui_assets import render_ui_page
 from recharge.cmcc import SHANGHAI
@@ -17,6 +17,10 @@ from ._gateway import AUTH_CODES, call_native_gateway, mask_phone_text as _text
 
 BILLS_PATH = '/biz-orange/BH/newBillsQry/getNewBills'
 BALANCE_PATH = '/biz-orange/BN/realFeeQuery/getRealFee'
+# 账本（通用账本 / 其他账本）来自 clientaccess.10086.cn 的 accoutQry/getAccoutInfo，
+# 该接口走旧版协议：x-qen=2，请求体用 REQUEST_KEY，响应按 x-pen=2 解密。
+LEDGER_PATH = '/biz-orange/BH/accoutQry/getAccoutInfo'
+LEDGER_ACCOUNT_NAMES = {0: '通用账本', 1: '其他账本'}
 ENTRY_NAMES = {'01': '套餐及固定费', '02': '套餐外通话费', '03': '套餐外上网费',
                '04': '套餐外短彩信费', '05': '增值业务费', '06': '代收费', '07': '其他费用'}
 PAY_NAMES = {'1': '单位代付', '2': '他人代付', '3': '使用专款', '4': '活动返费', '9': '其他返费'}
@@ -190,9 +194,153 @@ class BillQueries:
                 self.pending.pop(key, None)
 
 
+def _ledger_entries(account, key):
+    """把 getAccoutInfo 的收支明细数组规整为 [{time, amount, name}]。"""
+    rows = []
+    for item in account.get(key) or []:
+        if not isinstance(item, dict):
+            continue
+        rows.append({
+            'time': _text(item.get('entryBilltime') or item.get('expendTime') or ''),
+            'amount': _money(item.get('entryBillnum') or item.get('expendNum')),
+            'name': _text(item.get('payTypeName') or item.get('expendName') or '') or '账目明细',
+        })
+    return rows
+
+
+def normalize_ledger(body, month, now):
+    """解析 accoutQry/getAccoutInfo 响应，按通用账本/其他账本拆分收入与支出。"""
+    histories = body.get('accoutQryInfoHis') or []
+    if not isinstance(histories, list) or not histories:
+        return {'month': month, 'ledgers': [], 'message': '官方暂未返回该月份账本。', 'queried_at': now.isoformat()}
+    row = histories[0]
+    accounts = row.get('accoutQryInfo') or []
+    ledgers = []
+    for account in accounts:
+        if not isinstance(account, dict):
+            continue
+        # accoutQryInfo 项没有 accoutType，用 accoutState（0=话费账户/通用账本，
+        # 1=专项账户/其他账本）配合 accoutTypeName 识别账本类型。
+        native_name = _text(account.get('accoutTypeName'))
+        accout_state = account.get('accoutState')
+        if '专项' in native_name or str(accout_state) == '1':
+            accout_type = 1
+        else:
+            accout_type = 0
+        ledgers.append({
+            'accoutType': str(accout_type),
+            'name': LEDGER_ACCOUNT_NAMES.get(accout_type, native_name or '账本'),
+            'nativeName': native_name,
+            'lastMonthBill': _money(account.get('lastMonthBill')),
+            'thisMonthBill': _money(account.get('thisMonthBill')),
+            'thisMonthOutBill': _money(account.get('thisMonthOutBill')),
+            'thisMonthEntryBill': _money(account.get('thisMonthEntryBill')),
+            'income': _ledger_entries(account, 'thisMonthEntryBillmsg'),
+            'expense': _ledger_entries(account, 'thisMonthOutBillmsg'),
+        })
+    # 客户端 tab 顺序固定：通用账本在前，其他账本在后。
+    ledgers.sort(key=lambda item: (0 if item['accoutType'] == '0' else 1 if item['accoutType'] == '1' else 2))
+    return {
+        'month': month,
+        'ledgers': ledgers,
+        'cycle': ' 至 '.join(str(row[key]) for key in ('billCycleStartDate', 'billCycleEndDate') if row.get(key)),
+        'lastMonthBill': _money(row.get('allLastMonthBill')),
+        'thisMonthBill': _money(row.get('allThisMonthBill')),
+        'thisMonthOutBill': _money(row.get('allThisMonthOutBill')),
+        'thisMonthEntryBill': _money(row.get('allThisMonthEntryBill')),
+        'inBill': _text(row.get('inBill')),
+        'message': '' if ledgers else '官方暂未返回该月份账本。',
+        'queried_at': now.isoformat(),
+    }
+
+
+class LedgerQueries:
+    """账本查询：复用共享 APP 凭据，走 clientaccess.10086.cn 旧版协议。"""
+
+    def __init__(self, credentials, *, recover=None, accept_credentials=None, app_factory=None, now=None):
+        self.credentials, self.recover, self.accept_credentials = credentials, recover, accept_credentials
+        self.app_factory = app_factory or AppLoginSession.from_credentials
+        self.now = now or (lambda: datetime.now(SHANGHAI))
+        self.lock, self.pending = RLock(), {}
+
+    def months(self):
+        current = self.now()
+        index = current.year*12+current.month-1
+        return [f'{(index-k)//12:04d}{(index-k)%12+1:02d}' for k in range(13)]
+
+    @staticmethod
+    def _call(flow, path, payload):
+        return call_native_gateway(
+            flow, path, payload, error_cls=BillError, service_label='账本',
+            prefix='LEDGER', text_fn=_text, allow_empty_body=True,
+        )
+
+    @staticmethod
+    def _make_flow(snapshot):
+        flow = AppLoginSession.from_credentials(snapshot)
+        flow.gateway_host = APP_IT_HOST
+        flow.request_version = 2
+        return flow
+
+    def query(self, login_id, month):
+        if month not in self.months():
+            raise BillError('请选择当前月或此前十二个月。', 'INVALID_MONTH', 400)
+        key = login_id, month
+        with self.lock:
+            future = self.pending.get(key)
+            leader = future is None
+            if leader:
+                future = self.pending[key] = Future()
+        if not leader:
+            return deepcopy(future.result())
+        try:
+            flow = None
+            with requests.Session() as transport:
+                for attempt in range(2):
+                    snapshot = self.credentials(login_id)
+                    if snapshot is None:
+                        raise BillError('共享账号不存在或尚未登录，请在账号管理恢复登录。', 'LEDGER_LOGIN_REQUIRED', 401)
+                    if not snapshot.get('cookie'):
+                        if attempt or self.recover is None:
+                            raise BillError('共享账号不存在或尚未登录，请在账号管理恢复登录。', 'LEDGER_LOGIN_REQUIRED', 401)
+                        try:
+                            self.recover(snapshot)
+                        except AppLoginError as recovery_error:
+                            raise BillError('APP 会话未能恢复，请完成当前验证或在账号管理重新登录后再查询。', 'LEDGER_LOGIN_REQUIRED', 401) from recovery_error
+                        continue
+                    flow = self._make_flow(snapshot)
+                    flow.transport = transport
+                    selected_month = month[:4]+'-'+month[4:]
+                    payload = {'cellNum': snapshot['phone'], 'beginMonth': selected_month, 'endMonth': selected_month}
+                    try:
+                        body = self._call(flow, LEDGER_PATH, payload)
+                    except BillError as error:
+                        if error.code != 'LEDGER_LOGIN_REQUIRED' or attempt or self.recover is None:
+                            raise
+                        try:
+                            self.recover(snapshot)
+                        except AppLoginError as recovery_error:
+                            raise BillError('APP 会话未能恢复，请完成当前验证或在账号管理重新登录后再查询。', 'LEDGER_LOGIN_REQUIRED', 401) from recovery_error
+                        continue
+                    break
+            if self.accept_credentials is not None and flow is not None and flow.cookie != snapshot['cookie']:
+                self.accept_credentials(snapshot, flow)
+            result = normalize_ledger(body, month, self.now())
+            future.set_result(result)
+            return deepcopy(result)
+        except Exception as error:
+            future.set_exception(error)
+            raise
+        finally:
+            with self.lock:
+                self.pending.pop(key, None)
+
+
 def register_bills(app, accounts, credentials, *, recover=None, accept_credentials=None):
     queries = BillQueries(credentials, recover=recover, accept_credentials=accept_credentials)
     app.extensions['bill_queries'] = queries
+    ledger_queries = LedgerQueries(credentials, recover=recover, accept_credentials=accept_credentials)
+    app.extensions['ledger_queries'] = ledger_queries
 
     @app.get('/information')
     @app.get('/bills')
@@ -218,6 +366,20 @@ def register_bills(app, accounts, credentials, *, recover=None, accept_credentia
             return jsonify(error='请选择已有的共享账号。', code='ACCOUNT_NOT_FOUND'), 404
         try:
             result = queries.query(login_id, request.args.get('month'))
+        except BillError as error:
+            account = next((row for row in accounts() if row['id'] == login_id), account)
+            return jsonify(error=str(error), code=error.code, account=account), error.status
+        result['account'] = next((row for row in accounts() if row['id'] == login_id), account)
+        return jsonify(result)
+
+    @app.get('/api/bills/ledger')
+    def ledger_query():
+        login_id = request.args.get('login_id')
+        account = next((row for row in accounts() if row['id'] == login_id), None)
+        if account is None:
+            return jsonify(error='请选择已有的共享账号。', code='ACCOUNT_NOT_FOUND'), 404
+        try:
+            result = ledger_queries.query(login_id, request.args.get('month'))
         except BillError as error:
             account = next((row for row in accounts() if row['id'] == login_id), account)
             return jsonify(error=str(error), code=error.code, account=account), error.status

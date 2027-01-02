@@ -8,8 +8,10 @@ from urllib.parse import urlsplit
 
 from flask import jsonify, request, send_from_directory, session
 
+from features.coupons.sms_relay import SmsRelay
 from features.lingxi.client import LingxiError
 from recharge.cmcc import ActivityError
+from workspace import sms_pool
 from workspace.accounts.har import parse_har_device
 from workspace.accounts.login import (DEVICE_ENVELOPE_KEYS, AppCredentialError, AppLoginError,
                                      SMS_VALID_SECONDS)
@@ -26,6 +28,7 @@ def register_account_routes(app, coordinator: WorkspaceSessionCoordinator) -> No
     unified = coordinator.unified
     features = coordinator.features
     database = coordinator.database
+    login_relay = SmsRelay()
 
     @app.errorhandler(LoginStorageError)
     def account_database_error(error):
@@ -39,6 +42,16 @@ def register_account_routes(app, coordinator: WorkspaceSessionCoordinator) -> No
     @app.get('/favicon.ico')
     def favicon():
         return send_from_directory(app.static_folder, 'app.ico', mimetype='image/x-icon')
+
+    @app.get('/api/logins/sms-pool')
+    def login_sms_pool():
+        """猫池里有哪些号（脱敏）。前端据此决定「重新登录」是否自动发码。"""
+        return jsonify(phones=sorted(phone[:3] + '****' + phone[-4:] for phone in sms_pool.pool_phones()))
+
+    @app.get('/api/logins/relogin/sms-code')
+    def login_sms_code():
+        """轮询登录验证码：state = waiting / code / timeout / idle / unsupported。"""
+        return jsonify(**login_relay.poll(request.args.get('sms_request_id')))
 
     @app.get('/accounts')
     def account_center():
@@ -151,7 +164,11 @@ def register_account_routes(app, coordinator: WorkspaceSessionCoordinator) -> No
                             if flow.phone == phone and not resend:
                                 response_payload = flow.sms_status(reused=True)
                             else:
+                                since = sms_pool.now()
                                 response_payload = flow.send_sms(phone)
+                                request_id = str(response_payload.get('sms_request_id') or '')
+                                if request_id:
+                                    response_payload['pool'] = login_relay.watch(request_id, phone, since=since)
             return jsonify(**response_payload), status_code
         except AppLoginError as exc:
             return jsonify(error=str(exc), code=exc.code, retry_after=exc.retry_after), 400

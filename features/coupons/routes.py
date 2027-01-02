@@ -12,8 +12,10 @@ from features.coupons.client import CouponError, SORTS as COUPON_SORTS
 from features.coupons.native_captcha import RechargeCaptcha
 from features.coupons.native_device import NativeRechargeDevices
 from features.coupons.notices import CouponNotices
+from features.coupons.sms_relay import SmsRelay
 from features.coupons.sms_webhook import CouponSmsWebhook, masked_phone_from_text
 from features.coupons.use import CouponUseError, CouponUseManager
+from workspace import sms_pool
 from workspace.accounts.login import AppCredentialError, AppLoginError
 from workspace.ui_assets import render_ui_page
 
@@ -30,6 +32,8 @@ def register_coupons(app, coordinator, *, database, credential_cache):
             return [{**unified.credentials(saved.id), 'id': saved.id} for saved in unified.records.values()]
 
     coupon_notices = CouponNotices(notice_snapshots, credential_cache, database)
+    sms_relay = SmsRelay()
+    app.extensions['coupon_sms_relay'] = sms_relay
     app.extensions['coupon_notices'] = coupon_notices
 
     def coupon_credentials(login_id):
@@ -195,15 +199,35 @@ def register_coupons(app, coordinator, *, database, credential_cache):
 
     @app.post('/api/coupons/use/sms')
     def coupon_use_sms():
-        return jsonify(coupon_uses.sms(request.get_json().get('operation_id', '')))
+        payload = request.get_json(silent=True) or {}
+        operation_id = payload.get('operation_id', '')
+        since = sms_pool.now()
+        result = dict(coupon_uses.sms(operation_id))
+        relay = sms_relay.watch(operation_id, coupon_uses.sms_target(operation_id), since=since)
+        result['sms_relay'] = relay
+        if relay == 'waiting':
+            result['message'] = '验证码已发送，正在从猫池自动读取…'
+        elif relay == 'unsupported':
+            result['message'] = '验证码已发送，该号不在猫池，请手动填写。'
+        return jsonify(result)
+
+    @app.get('/api/coupons/use/sms-code')
+    def coupon_use_sms_code():
+        return jsonify(sms_relay.poll(request.args.get('operation_id', '')))
 
     @app.post('/api/coupons/use/confirm')
     def coupon_use_confirm():
-        payload = request.get_json()
+        payload = request.get_json(silent=True) or {}
+        operation_id = payload.get('operation_id', '')
+        sms_code = payload.get('sms_code', '')
+        if not (isinstance(sms_code, str) and sms_code.strip()):
+            relayed = sms_relay.poll(operation_id)
+            if relayed.get('state') == 'code' and relayed.get('code'):
+                sms_code = relayed['code']
         return jsonify(
             coupon_uses.confirm(
-                payload.get('operation_id', ''),
-                sms_code=payload.get('sms_code', ''),
+                operation_id,
+                sms_code=sms_code,
                 charge_amount=payload.get('charge_amount', ''),
                 captcha_token=payload.get('captcha_token', ''),
                 risk_token=payload.get('risk_token', ''),

@@ -50,6 +50,9 @@ CHAT = '/assistant/chat/v2/add'
 READ_PATHS = frozenset((CONFIG, ACCREDIT, PROTOCOL, POLL, HISTORY, CONTENT, SQUARE, JOIN_STATUS, BASE_LIST))
 CHECK_PROMPT = '云盘脚本功能验证（%s）：请只回复“测试成功”。'
 _AI_AUTH_FAILURE_CODES = frozenset({'401', '1000', '1001', '2001', '9999'})
+# 官方实测取值：-1 未同意「智能服务权限」协议（protocol/get 会返回同意弹窗）、0 未授权、1 已授权。
+AUTH_STATUS_VALUES = frozenset({-1, 0, 1})
+AUTH_STATUS_PENDING = -1
 
 
 def task_period(task: dict, *, now: datetime | None = None) -> str:
@@ -277,7 +280,13 @@ class CloudAiClient:
 
     def accredit(self) -> dict:
         result = self._request(ACCREDIT, {'sourceBusiness': 1})
-        if not isinstance(result, dict) or type(result.get('authStatus')) is not int or result['authStatus'] not in (0, 1):
+        # -1 是官方正常返回的「尚未同意智能服务权限」状态，不是格式错误；把它当格式错误只会让
+        # 任务日志反复刷出无法处理的告警。
+        if (
+            not isinstance(result, dict)
+            or type(result.get('authStatus')) is not int
+            or result['authStatus'] not in AUTH_STATUS_VALUES
+        ):
             raise CheckinError('云盘 AI 助手授权状态格式不正确。', 'UPSTREAM_FORMAT', 409)
         return result
 
@@ -361,7 +370,10 @@ class CloudAiClient:
         period = task_period(task, now=self.now())
         if self.load_journal(task['id'], period) is not None:
             return None
-        if self.accredit()['authStatus'] != 1:
+        status = self.accredit()['authStatus']
+        if status != 1:
+            if status == AUTH_STATUS_PENDING:
+                return '云盘 AI 助手尚未同意《智能服务隐私政策》，需本人在云盘 APP 里点一次授权'
             return '云盘 AI 助手需要本人完成真实授权，当前未授权'
         if task['id'] == 609:
             try:

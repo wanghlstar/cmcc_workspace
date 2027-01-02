@@ -58,8 +58,10 @@ class CouponRedemptionMixin:
                 if item.login_id == login_id and item.context is not None and item.result is None), None)
         retry_of = None
         if record and record['state'] in ('submitted', 'unknown', 'accepted'):
-            if not retry or record['state'] != 'unknown' or not record.get('operation_id'):
-                return self._recheck_submission(login_id, coupon_id, key, record)
+            checked = self._recheck_submission(login_id, coupon_id, key, record)
+            if not (retry and record['state'] == 'unknown' and record.get('operation_id')
+                    and checked.get('can_retry')):
+                return checked
             retry_of = record['operation_id']
         if existing is not None and existing.key == key:
             with existing.lock, self._release_on_relogin(existing):
@@ -165,12 +167,20 @@ class CouponRedemptionMixin:
                         body['marketCode'] = row['marketCode']
                 if 'provPcardType' in source:
                     body['busiType'] = source['provPcardType']
-                self._post(operation, '/i/v1/cust/commonSms/'+user['number'], body)
+                try:
+                    self._post(operation, '/i/v1/cust/commonSms/'+user['number'], body, submitting=True)
+                except _UnknownSubmission as error:
+                    raise CouponUseError('短信发送请求结果未确认，请检查手机是否已收到验证码；本页不会自动重发。',
+                                         'SMS_RESULT_UNKNOWN', 409) from error
                 operation.sms_sent = True
             else:
-                data = self._post(operation, '/i/v1/pay/pcardsms/'+user['number'],
-                    {'phoneNo': user['number'], 'pcardName': row['stallName'], 'pcardAmount': row['couponValue'],
-                     'pcardNo': row['pCardNo'], 'channel': '02'})
+                try:
+                    data = self._post(operation, '/i/v1/pay/pcardsms/'+user['number'],
+                        {'phoneNo': user['number'], 'pcardName': row['stallName'], 'pcardAmount': row['couponValue'],
+                         'pcardNo': row['pCardNo'], 'channel': '02'}, submitting=True)
+                except _UnknownSubmission as error:
+                    raise CouponUseError('短信发送请求结果未确认，请检查手机是否已收到验证码；本页不会自动重发。',
+                                         'SMS_RESULT_UNKNOWN', 409) from error
                 if not data.get('serialNo'):
                     raise CouponUseError('官方未返回验证码流水号，请重新获取。', 'SMS_FORMAT')
                 operation.serial = str(data['serialNo'])

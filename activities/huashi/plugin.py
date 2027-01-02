@@ -12,10 +12,10 @@ class Controller:
     cleanup_storage_prefixes = ()
     cleanup_credential_scopes = ()
 
-    def __init__(self, credentials, accounts, storage, automation=None):
+    def __init__(self, credentials, accounts, storage, automation=None, credential_cache=None):
         self.deleted = False
         self.scheduler = HuashiScheduler(credentials, accounts, storage=storage,
-                                         automation=automation)
+                                         automation=automation, credential_cache=credential_cache)
 
     def metadata(self):
         return {'active': not self.deleted, 'ended': False,
@@ -33,7 +33,8 @@ class Controller:
 
 def register(app, credentials, accounts, storage):
     controller = Controller(credentials, accounts, storage,
-                            automation=app.extensions.get('account_automation'))
+                            automation=app.extensions.get('account_automation'),
+                            credential_cache=app.extensions.get('credential_cache'))
     blueprint = Blueprint('huashi', __name__, template_folder='templates', static_folder='static',
                           static_url_path='/activities/huashi/static')
 
@@ -44,7 +45,7 @@ def register(app, credentials, accounts, storage):
 
     @blueprint.errorhandler(DiyError)
     def error_handler(error):
-        return jsonify(error=str(error), code=error.code), error.status
+        return jsonify(error=str(error), code=error.code, uncertain=bool(getattr(error, 'uncertain', False))), error.status
 
     @blueprint.get('/huashi')
     def page():

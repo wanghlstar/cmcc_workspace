@@ -18,6 +18,12 @@
   <meta name="workspace-csp-nonce" content="{{ csp_nonce }}">
   <meta name="workspace-page" content="{{ page_context | tojson | forceescape }}">
   <script src="/static/theme.js"></script>
+  {% if workspace != 'access' %}
+  <script src="/static/coupon-sms-pool.js?v=3"></script>
+  <script src="/static/login-sms-pool.js?v=4" defer></script>
+  <link rel="stylesheet" href="/static/sms-forwarder.css?v=2">
+  <script src="/static/sms-forwarder.js?v=2" defer></script>
+  {% endif %}
   {% for href in assets.stylesheets %}
   <link rel="stylesheet" href="{{ href }}">
   {% endfor %}

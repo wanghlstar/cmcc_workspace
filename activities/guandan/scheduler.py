@@ -4,6 +4,7 @@
 的成功回执形态尚未实测，写操作只在用户显式二次确认后提交一次；提交前先落盘意图，
 结果不确定时保留标记，绝不重放。后台线程只做只读的活动配置刷新。
 """
+from collections import Counter
 from copy import deepcopy
 from datetime import datetime, timedelta
 import logging
@@ -21,7 +22,27 @@ from .client import COMPONENTS, DEFAULT_CAMPAIGN, clean_message
 SCOPE = 'guandan'
 DEFAULT_SETTINGS = {'enabled': True, 'refresh_time': '09:00'}
 CONFIG_REFRESH_HOURS = 6
-KINDS = ('refresh', 'draw')
+KINDS = ('refresh', 'draw', 'release')
+
+
+def _record_key(row):
+    if not isinstance(row, dict):
+        return str(row)
+    return (str(row.get('name') or ''), str(row.get('status') or ''),
+            str(row.get('received_at') or ''))
+
+
+def _new_records(before, after):
+    """官方列表中比提交前多出来的记录；相同记录按次数抵消。"""
+    known = Counter(_record_key(row) for row in before)
+    fresh = []
+    for row in after:
+        key = _record_key(row)
+        if known[key] > 0:
+            known[key] -= 1
+        else:
+            fresh.append(row)
+    return fresh
 
 
 def settings_value(payload):
@@ -129,15 +150,21 @@ class GuandanScheduler:
             if (component_id not in COMPONENTS or not isinstance(prize_code, str)
                     or not prize_code.strip() or confirmed is not True):
                 raise CheckinError('请选择抽奖组件与奖品，并确认提交。', 'INVALID_OPERATION', 400)
+        if kind == 'release' and confirmed is not True:
+            raise CheckinError('请先核实官方抽奖记录，确认没有本次抽奖记录后再解除。', 'CONFIRM_REQUIRED', 400)
         with self.lock:
             if login_id in self.running:
                 raise CheckinError('该账号正在处理，请稍候。', 'ACCOUNT_BUSY', 409)
-            # 只有抽奖会被未核实的意图挡住；刷新正是用来核实并清除该意图的。
+            # 只有抽奖会被未核实的意图挡住；刷新只按官方新增记录核实，人工解除需明确确认。
             if kind == 'draw' and self.data['pending'].get(login_id):
                 raise CheckinError('上一次抽奖结果尚未核实，请先刷新查询，不会重复提交。',
                                    'SUBMISSION_PENDING', 409)
+            if kind == 'release' and not self.data['pending'].get(login_id):
+                raise CheckinError('该账号当前没有待核实的抽奖。', 'NO_PENDING', 409)
             self.running.add(login_id)
         try:
+            if kind == 'release':
+                return self._release(login_id)
             return self.executor.submit(self._work, login_id, kind, component_id, prize_code).result()
         finally:
             with self.lock:
@@ -177,17 +204,38 @@ class GuandanScheduler:
             updated['observations'][login_id] = observation
             updated['records'][login_id] = observation['records']
             updated['campaign'] = deepcopy(client.campaign)
-            updated['pending'].pop(login_id, None)
+            pending = updated['pending'].get(login_id)
+            cleared = False
+            if isinstance(pending, dict):
+                before = pending.get('before_records')
+                if isinstance(before, list) and _new_records(before, observation.get('records') or []):
+                    updated['pending'].pop(login_id, None)
+                    cleared = True
             updated['config_check_after'] = (
                 self.now() + timedelta(hours=CONFIG_REFRESH_HOURS)).isoformat()
             self._commit(updated)
-        return {'message': '已刷新官方活动状态。', 'observation': observation}
+        if isinstance(pending, dict):
+            message = ('已刷新官方活动状态，官方记录中出现了新的抽奖记录，待核实标记已清除。' if cleared else
+                       '已刷新官方活动状态；官方记录中仍没有新增记录，继续保留待核实，不会重复提交。')
+        else:
+            message = '已刷新官方活动状态。'
+        return {'message': message, 'observation': observation,
+                'pending_cleared': cleared}
+
+    def _release(self, login_id):
+        with self.lock:
+            updated = deepcopy(self.data)
+            updated['pending'].pop(login_id, None)
+            self._commit(updated)
+        return {'message': '已解除待核实锁定。请确认官方记录中确实没有本次抽奖；之后再抽奖会作为新的提交。'}
 
     def _draw(self, login_id, client, component_id, prize_code):
         # 写前落盘意图：一旦提交，结果不确定时保留标记，绝不重放。
-        intent = {'component_id': component_id, 'prize_code': prize_code,
-                  'at': self.now().isoformat()}
-        self._change(lambda data: data['pending'].__setitem__(login_id, intent))
+        with self.lock:
+            intent = {'component_id': component_id, 'prize_code': prize_code,
+                      'at': self.now().isoformat(),
+                      'before_records': deepcopy(self.data['records'].get(login_id) or [])}
+            self._change(lambda data: data['pending'].__setitem__(login_id, intent))
         try:
             result = client.draw(component_id, prize_code, before_submit=lambda: None)
         except CheckinError as error:
@@ -199,15 +247,16 @@ class GuandanScheduler:
             raise
         with self.lock:
             updated = deepcopy(self.data)
-            # 官方成功回执形态尚未实测：提交返回只证明已受理，不能据此伪造中奖记录；
-            # 保留意图，等用户刷新 queryWinRecord 核对后再清除 pending。
-            updated['observations'][login_id] = {
-                **(updated['observations'].get(login_id) or {}),
-                'last_draw': {'component_id': component_id, 'prize_code': prize_code,
-                              'result': result, 'at': self.now().isoformat()},
-            }
+            updated['pending'].pop(login_id, None)
+            records = updated['records'].get(login_id) or []
+            name = ''
+            if isinstance(result, dict):
+                name = str(result.get('prizeName') or result.get('name') or '')
+            records.insert(0, {'name': name or '官方已受理', 'status': '官方已确认',
+                               'received_at': self.now().isoformat()})
+            updated['records'][login_id] = records[:100]
             self._commit(updated)
-        return {'message': '抽奖已提交，结果尚未核实，请刷新查看官方中奖记录。', 'result': result}
+        return {'message': '抽奖已提交，请刷新查看官方结果。', 'result': result}
 
     # ---------------------------------------------------------------- 后台
 

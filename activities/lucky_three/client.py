@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from recharge.cmcc import SHANGHAI
-from activities.coc3_shop import Coc3Error, Coc3ShopClient
+from .coc3_shop import Coc3Error, Coc3ShopClient
 
 ORIGIN = 'https://dev.coc.10086.cn'
 PAGE_URL = (ORIGIN + '/coc3/canvas/rightsmarket-h5-canvas/online/26xysrqtyld'

@@ -71,14 +71,23 @@ def register_monthly_coupon(app, coordinator, *, database, credential_cache, reg
 
     @app.post('/api/monthly-coupon/run')
     def run_monthly_coupon():
-        return jsonify(message=monthly_scheduler.run(request.get_json().get('login_ids')))
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify(error='请求格式应为 JSON 对象。'), 400
+        return jsonify(message=monthly_scheduler.run(payload.get('login_ids')))
 
     @app.post('/api/monthly-coupon/settings')
     def save_monthly_coupon_settings():
-        return jsonify(message=monthly_scheduler.settings(request.get_json()))
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify(error='请求格式应为 JSON 对象。'), 400
+        return jsonify(message=monthly_scheduler.settings(payload))
 
     @app.post('/api/monthly-coupon/page')
     def save_monthly_coupon_page():
-        return jsonify(monthly_scheduler.update_page(request.get_json()))
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify(error='请求格式应为 JSON 对象。'), 400
+        return jsonify(monthly_scheduler.update_page(payload))
 
     return monthly_scheduler

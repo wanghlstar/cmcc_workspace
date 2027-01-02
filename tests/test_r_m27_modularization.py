@@ -72,6 +72,7 @@ EXPECTED_URL_RULES = (
     ('/api/automation/switch', 'automation_switch', ('POST',)),
     ('/api/bill26/ack', 'bill26.ack', ('POST',)),
     ('/api/bill26/answer', 'bill26.answer', ('POST',)),
+    ('/api/bill26/authorize', 'bill26.authorize', ('POST',)),
     ('/api/bill26/clear-pending', 'bill26.clear_pending', ('POST',)),
     ('/api/bill26/draw', 'bill26.draw', ('POST',)),
     ('/api/bill26/match', 'bill26.match', ('POST',)),
@@ -79,6 +80,7 @@ EXPECTED_URL_RULES = (
     ('/api/bill26/settings', 'bill26.settings', ('POST',)),
     ('/api/bill26/status', 'bill26.status', ('GET',)),
     ('/api/bills/accounts', 'bills_accounts', ('GET',)),
+    ('/api/bills/ledger', 'ledger_query', ('GET',)),
     ('/api/bills/query', 'bill_query', ('GET',)),
     ('/api/canvas-lottery/run', 'canvas_lottery.run', ('POST',)),
     ('/api/canvas-lottery/status', 'canvas_lottery.status', ('GET',)),
@@ -137,6 +139,7 @@ EXPECTED_URL_RULES = (
     ('/api/coupons/use/payment', 'coupon_payment', ('POST',)),
     ('/api/coupons/use/prepare', 'coupon_use_prepare', ('POST',)),
     ('/api/coupons/use/sms', 'coupon_use_sms', ('POST',)),
+    ('/api/coupons/use/sms-code', 'coupon_use_sms_code', ('GET',)),
     ('/api/coupons/use/sms-status', 'coupon_use_sms_status', ('GET',)),
     ('/api/csrf', 'workspace_csrf', ('GET',)),
     ('/api/daily-gift/run', 'daily_gift.run', ('POST',)),
@@ -170,6 +173,8 @@ EXPECTED_URL_RULES = (
     ('/api/huashi/run', 'huashi.run', ('POST',)),
     ('/api/huashi/settings', 'huashi.settings', ('POST',)),
     ('/api/huashi/status', 'huashi.status', ('GET',)),
+    ('/api/lingxi-kouling/guess-select', 'lingxi_kouling.guess_select', ('POST',)),
+    ('/api/lingxi-kouling/guess-word', 'lingxi_kouling.guess_word', ('POST',)),
     ('/api/lingxi-kouling/run', 'lingxi_kouling.run', ('POST',)),
     ('/api/lingxi-kouling/settings', 'lingxi_kouling.settings', ('POST',)),
     ('/api/lingxi-kouling/status', 'lingxi_kouling.status', ('GET',)),
@@ -200,9 +205,12 @@ EXPECTED_URL_RULES = (
     ('/api/logins/parse-har', 'parse_device_har', ('POST',)),
     ('/api/logins/relogin', 'login', ('POST',)),
     ('/api/logins/relogin/sms', 'send_login_sms', ('POST',)),
+    ('/api/logins/relogin/sms-code', 'login_sms_code', ('GET',)),
     ('/api/logins/rename', 'rename_login', ('POST',)),
     ('/api/logins/sms', 'send_login_sms', ('POST',)),
+    ('/api/logins/sms-pool', 'login_sms_pool', ('GET',)),
     ('/api/logout', 'logout', ('POST',)),
+    ('/api/lucky-three/refresh', 'lucky_three.refresh', ('POST',)),
     ('/api/lucky-three/run', 'lucky_three.run', ('POST',)),
     ('/api/lucky-three/settings', 'lucky_three.settings', ('POST',)),
     ('/api/lucky-three/status', 'lucky_three.status', ('GET',)),
@@ -255,6 +263,10 @@ EXPECTED_URL_RULES = (
     ('/api/seven-day/settings', 'seven_day.settings', ('POST',)),
     ('/api/seven-day/sms', 'seven_day.sms', ('POST',)),
     ('/api/seven-day/status', 'seven_day.status', ('GET',)),
+    ('/api/sms-forwarder/messages', 'sms_forwarder_messages', ('GET',)),
+    ('/api/sms-forwarder/settings', 'sms_forwarder_settings', ('GET',)),
+    ('/api/sms-forwarder/settings', 'sms_forwarder_update_settings', ('PUT',)),
+    ('/api/sms-forwarder/test', 'sms_forwarder_test', ('POST',)),
     ('/api/star-day/calibrate', 'star_day_calibrate', ('POST',)),
     ('/api/star-day/claim', 'star_day_claim', ('POST',)),
     ('/api/star-day/gift', 'star_day_gift', ('POST',)),
@@ -281,6 +293,7 @@ EXPECTED_URL_RULES = (
     ('/api/welfare-officer/run', 'welfare_officer.run', ('POST',)),
     ('/api/welfare-officer/settings', 'welfare_officer.settings', ('POST',)),
     ('/api/welfare-officer/status', 'welfare_officer.status', ('GET',)),
+    ('/api/xyzz/refresh', 'xyzz.refresh', ('POST',)),
     ('/api/xyzz/run', 'xyzz.run', ('POST',)),
     ('/api/xyzz/settings', 'xyzz.settings', ('POST',)),
     ('/api/xyzz/status', 'xyzz.status', ('GET',)),
@@ -342,11 +355,13 @@ EXPECTED_EXTENSIONS = (
     'coupon_auto_scheduler',
     'coupon_captcha_app_ids',
     'coupon_notices',
+    'coupon_sms_relay',
     'coupon_sms_webhook',
     'coupon_uses',
     'credential_cache',
     'database',
     'feature_control',
+    'ledger_queries',
     'lingxi_accounts',
     'lingxi_batch_runner',
     'lingxi_chat_states',
@@ -365,6 +380,7 @@ EXPECTED_EXTENSIONS = (
     'regular_executor',
     'services_queries',
     'session_maintenance',
+    'sms_forwarder',
     'star_day_scheduler',
     'ui_assets',
     'unified_logins',
@@ -453,16 +469,16 @@ class RM27BackendModularizationTests(unittest.TestCase):
                 for rule in app.url_map.iter_rules()
             )
         )
-        self.assertEqual(len(actual_rules), 299)
+        self.assertEqual(len(actual_rules), 312)
         self.assertEqual(actual_rules, EXPECTED_URL_RULES)
 
         actual_extensions = tuple(sorted(app.extensions.keys()))
-        self.assertEqual(len(actual_extensions), 38)
+        self.assertEqual(len(actual_extensions), 41)
         self.assertEqual(actual_extensions, EXPECTED_EXTENSIONS)
 
         before_hooks = [fn.__name__ for fn in app.before_request_funcs.get(None, ())]
         after_hooks = [fn.__name__ for fn in app.after_request_funcs.get(None, ())]
-        self.assertEqual(before_hooks, ['gate_feature', 'protect_vite_metadata', 'local_network_access'])
+        self.assertEqual(before_hooks, ['gate_feature', 'protect_vite_metadata', 'local_network_access', 'sms_forwarder_webhook'])
         self.assertEqual(after_hooks, ['headers'])
 
         # WSGI stack order: AccessGate -> DispatcherMiddleware -> Flask

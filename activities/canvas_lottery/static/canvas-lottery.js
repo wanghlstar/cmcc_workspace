@@ -1,7 +1,7 @@
 /* 画布抽奖页面：查询 → 选择账号 → 用户确认 → 提交 → 结果核对。 */
 (function () {
   'use strict';
-  var state = { data: null, activity: null, pendingConfirm: null };
+  var state = { data: null, activity: null, pendingConfirm: null, busyId: null, loading: false };
 
   function $(id) { return document.getElementById(id); }
   function text(value) { return value === null || value === undefined ? '' : String(value); }
@@ -72,7 +72,8 @@
       var row = document.createElement('tr');
       cell(row, account.name || account.phone_masked || '账号');
       cell(row, account.status === 'active' ? '已登录' : '未就绪');
-      cell(row, observation ? observation.remaining : '—');
+      var currentUnavailable = observation && observation.current_code === '-61004';
+      cell(row, observation ? (currentUnavailable ? '无可用次数（0）' : observation.remaining) : '—');
       var prize = observation && observation.prizes && observation.prizes.length
         ? observation.prizes[0].name + (observation.prizes[0].date ? '（' + observation.prizes[0].date + '）' : '')
         : '—';
@@ -94,9 +95,21 @@
       var draw = document.createElement('button');
       draw.type = 'button'; draw.className = 'primary'; draw.textContent = '抽奖';
       draw.disabled = account.status !== 'active' || info.running || !active || !active.active
-        || !!pending || needSms;
+        || !!pending || needSms || (observation && observation.remaining === 0);
       draw.addEventListener('click', function () { askConfirm(account, observation); });
       actions.appendChild(query); actions.appendChild(draw);
+      if (pending) {
+        var release = document.createElement('button');
+        release.type = 'button'; release.className = 'quiet'; release.textContent = '解除待核实';
+        release.disabled = account.status !== 'active' || info.running;
+        release.addEventListener('click', function () {
+          if (window.confirm('请先在中国移动 App 官方抽奖记录中核实：若官方确实没有本次抽奖记录，才可解除锁定；'
+              + '若官方已中奖，请勿解除。\n\n确认官方没有本次抽奖记录并解除待核实？')) {
+            run(account.id, 'release', true);
+          }
+        });
+        actions.appendChild(release);
+      }
       row.appendChild(actions);
       body.appendChild(row);
     });
@@ -110,24 +123,34 @@
   }
 
   function load() {
+    state.loading = true;
+    $('cl-refresh').disabled = true;
     return fetch('/api/canvas-lottery/status', { headers: { Accept: 'application/json' } })
-      .then(function (response) { return response.json(); })
-      .then(function (data) { state.data = data; render(); });
+      .then(function (response) { return response.json().then(function (data) { return { ok: response.ok, data: data }; }); })
+      .then(function (result) {
+        if (!result.ok) { throw new Error(result.data.error || '读取状态失败'); }
+        state.data = result.data; render();
+      }).finally(function () { state.loading = false; $('cl-refresh').disabled = false; });
   }
 
-  function run(loginId, kind, confirmed) {
-    show($('cl-feedback'), '正在处理…');
+  function run(loginId, kind, confirmed, key) {
+    if (state.busyId) { return Promise.resolve(); }
+    state.busyId = loginId; render();
+    show($('cl-feedback'), kind === 'query' ? '正在查询官方次数，不提交抽奖…'
+      : (kind === 'release' ? '正在解除待核实锁定…' : '正在核对官方结果，请勿重复提交…'));
     return fetch('/api/canvas-lottery/run', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: loginId, activity: state.activity, kind: kind, confirmed: confirmed })
+      body: JSON.stringify({ id: loginId, activity: key || state.activity, kind: kind, confirmed: confirmed })
     }).then(function (response) {
       return response.json().then(function (data) { return { ok: response.ok, data: data }; });
     }).then(function (result) {
       if (!result.ok) { throw new Error(result.data.error || '操作失败'); }
       var outcome = result.data.outcome;
       show($('cl-feedback'), result.data.message + (outcome && outcome.name ? '：' + outcome.name : ''));
-      return load();
-    }).catch(function (error) { show($('cl-feedback'), error.message); });
+      return load().then(function () { if (outcome && outcome.name) { show($('cl-feedback'), result.data.message + '：' + outcome.name); } });
+    }).catch(function (error) {
+      show($('cl-feedback'), error.message + ' 如提交结果不明确，请刷新核对状态，不要重复抽奖。');
+    }).finally(function () { state.busyId = null; render(); });
   }
 
   function askConfirm(account, observation) {
@@ -143,16 +166,22 @@
   function init() {
     $('cl-refresh').addEventListener('click', function () { load(); });
     $('cl-activity').addEventListener('change', function (event) {
-      state.activity = event.target.value; render();
+      if (state.busyId) { event.target.value = state.activity; return; }
+      state.activity = event.target.value; state.pendingConfirm = null; $('cl-confirm').hidden = true; render();
     });
     $('cl-confirm-no').addEventListener('click', function () {
       state.pendingConfirm = null; $('cl-confirm').hidden = true;
     });
     $('cl-confirm-yes').addEventListener('click', function () {
       var loginId = state.pendingConfirm;
+      var activity = activityByKey(state.activity);
       state.pendingConfirm = null; $('cl-confirm').hidden = true;
-      if (loginId) { run(loginId, 'draw', true); }
+      if (loginId && activity) { run(loginId, 'draw', true, activity.key); }
     });
+    window.addEventListener('beforeunload', function (event) {
+      if (state.busyId) { event.preventDefault(); }
+    });
+
     load().catch(function (error) { show($('cl-feedback'), error.message); });
   }
 

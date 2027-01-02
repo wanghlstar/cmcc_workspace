@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import logging
 import secrets
 from threading import Lock, RLock
 import time
@@ -15,6 +16,13 @@ from recharge.cmcc import ActivityError, forget_device_state
 from workspace.accounts.login import AppCredentialError, AppLoginError, AppLoginSession as DefaultAppLoginSession
 from workspace.accounts.storage import LoginStorageError
 from workspace.http_transport import RequestException
+
+logger = logging.getLogger(__name__)
+
+# 保活被「业务正忙」挡住的宽限：连续被挡超过这个时间就强行刷新一次。
+# 忙标记一旦卡死（挂起的请求、没复位的 writing 标志），账号的 APP 会话就会在
+# 无人察觉的情况下自然超时，表现为「登录一会就掉了」。
+MAINTAIN_BUSY_GRACE_SECONDS = 1800.0
 
 
 @dataclass(frozen=True)
@@ -43,6 +51,7 @@ class AccountsView:
         try:
             return self._provider(include_phone=True)
         except TypeError:
+            # 自定义 provider 不认这个关键字时退回脱敏视图，不让列表接口 500。
             return self._provider()
 
 
@@ -73,6 +82,8 @@ class WorkspaceSessionCoordinator:
         self._logout_cleaners: list[Callable[[str, str], None]] = []
         self._maintain_busy_checkers: list[Callable[[str], bool]] = []
         self._login_restored_hooks: list[Callable[[str], None]] = []
+        self._maintain_blocked: dict[str, float] = {}
+        self._maintain_block_lock = Lock()
 
         self._recharge_logout_handler: Callable | None = None
         self._recharge_restore_sessions: Callable | None = None
@@ -204,7 +215,10 @@ class WorkspaceSessionCoordinator:
 
     def notify_login_restored(self, login_id: str) -> None:
         for hook in self._login_restored_hooks:
-            hook(login_id)
+            try:
+                hook(login_id)
+            except Exception:  # noqa: BLE001  单个活动的恢复失败不能阻断其它活动
+                logger.exception('Login restore hook failed for %s', login_id)
 
     # -- Ephemeral browser chat session state --
 
@@ -572,24 +586,42 @@ class WorkspaceSessionCoordinator:
     # -- Background session maintenance --
 
     def maintain_login(self, saved) -> bool:
+        blocked = False
         with self.unified.phone_lock(saved.phone):
             if self.unified.get(saved.phone) is not saved:
                 return True
-            if any(checker(saved.id) for checker in self._maintain_busy_checkers):
+            if (any(checker(saved.id) for checker in self._maintain_busy_checkers)
+                    or self.app_verification_busy(saved.id)
+                    or any(a.app_phone == saved.phone and a.lock.locked() for a in self.all_chat_accounts())):
+                blocked = True
+        if blocked:
+            # 忙状态不能永久挡住保活：连续被挡超过宽限就放行一次，宁可打断业务
+            # 也不让 APP 会话在无人察觉的情况下超时掉线。
+            now = time.monotonic()
+            with self._maintain_block_lock:
+                since = self._maintain_blocked.setdefault(saved.id, now)
+                overdue = now - since >= MAINTAIN_BUSY_GRACE_SECONDS
+            if not overdue:
                 return False
-            if self.app_verification_busy(saved.id):
-                return False
-            if any(a.app_phone == saved.phone and a.lock.locked() for a in self.all_chat_accounts()):
-                return False
+        else:
+            with self._maintain_block_lock:
+                self._maintain_blocked.pop(saved.id, None)
         # Only the primary APP refresh takes the phone lock. Business SSO
         # checks use their own sessions and cannot hold up another feature.
         errors = []
+        app_ok = True
         try:
-            self.refresh_app_credentials(saved)
-            if self.features.enabled('lingxi'):
-                self.ensure_token(saved)
+            # 保活必须真发一次 refreshSession：这里的 600 秒守卫和 SessionMaintenance
+            # 的 600 秒间隔撞在一起，会让实际刷新悄悄退化成 20/30 分钟一次。
+            self.refresh_app_credentials(saved, force=True)
         except (LingxiError, AppLoginError, RequestException) as error:
+            app_ok = False
             errors.append(error)
+        if app_ok and self.features.enabled('lingxi'):
+            try:
+                self.ensure_token(saved)
+            except (LingxiError, AppLoginError, RequestException) as error:
+                errors.append(error)
         if not any(isinstance(e, AppCredentialError) and e.login_required for e in errors):
             try:
                 self.restore_activity_sessions(saved)
@@ -601,5 +633,7 @@ class WorkspaceSessionCoordinator:
                 self.unified.mark(saved, 'active', '后台维护暂未完成，将自动重试；其他功能可继续使用')
             if required and self._recharge_login_required is not None:
                 self._recharge_login_required(saved, required)
-            return False
+            # APP 会话已经刷新成功时，保活目标已达成：灵犀/活动侧的失败不该把
+            # 账号打成 60 秒重试，那只会白白多打官方接口。
+            return app_ok and not required
         return True

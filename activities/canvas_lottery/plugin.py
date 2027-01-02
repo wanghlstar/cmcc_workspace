@@ -64,7 +64,7 @@ def register(app, credentials, accounts, storage):
         if (not isinstance(payload, dict) or not isinstance(payload.get('id'), str)
                 or not isinstance(payload.get('activity'), str)
                 or payload.get('kind') not in KINDS):
-            raise CanvasLotteryError('请选择账号、活动及操作。', 'INVALID_OPERATION', 400)
+            raise CanvasLotteryError('请选择该模块支持的活动及操作。', 'INVALID_OPERATION', 400)
         return jsonify(controller.scheduler.run(
             payload['id'], payload['activity'], payload['kind'],
             confirmed=payload.get('confirmed') is True))

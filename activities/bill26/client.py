@@ -5,9 +5,10 @@
 
 只读接口：userInfo / entry / matchList / rewardList / prizes
 页面主数据装载：prepare（官方进入页面即与 entry / rewardList 并发调用，早于用户点「同意」）
-写接口（结果不确定时绝不重放）：submit / draw / match / ackEvent
+写接口（结果不确定时绝不重放）：authReport / submit / draw / match / ackEvent
 幂等头只有 draw 与 submit 带，且每题 / 每次抽奖现生成；prepare / match / ackEvent 官方不带。
-埋点写接口 authReport / openReport 本包不调用。
+authReport 是官方同意页在用户勾选同意后调用的授权确认，仅由本地页面的显式确认触发；
+openReport 是打开报告埋点，本包不调用。
 """
 from contextlib import contextmanager
 import random
@@ -27,7 +28,7 @@ BASE = ORIGIN + '/hlwyxhdhub/api/bill26/'
 SCOPE = 'bill26'
 
 READ_ENDPOINTS = ('userInfo', 'entry', 'matchList', 'rewardList', 'prizes')
-WRITE_ENDPOINTS = ('prepare', 'submit', 'draw', 'match', 'ackEvent')
+WRITE_ENDPOINTS = ('prepare', 'authReport', 'submit', 'draw', 'match', 'ackEvent')
 # 官方前端一律 "0" === String(code)；SUCCESS 只出现在规则页 prelogin，200 不是本活动 API 的成功码。
 SUCCESS_CODES = ('0',)
 # 只有 draw 与 submit 带 Idempotency-Key；官方每题 / 每次抽奖都新生成，成功后清空。
@@ -493,6 +494,10 @@ class Bill26Client:
     def prepare(self):
         """页面主数据装载：报告 + 全部题目 + 券数；官方进入页面即调用，早于「同意」，不带幂等头。"""
         return self._call('prepare', {'agree': 1}, writing=True)
+
+    def authorize(self):
+        """用户已在本地确认同意后提交官方 authReport：空 body，不带幂等头。"""
+        return self._call('authReport', {}, writing=True)
 
     def submit(self, qid, answer, *, const_id=None):
         """官方 body 只有 qid / answer（answer = options[].key）；constId 非空才带。"""

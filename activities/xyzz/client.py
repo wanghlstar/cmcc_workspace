@@ -1,7 +1,7 @@
 """幸运转转赚（activityId 17926）：浏览我的权益页任务后按月抽奖并领奖。"""
 from __future__ import annotations
 
-from activities.coc3_shop import Coc3Error, Coc3ShopClient
+from .coc3_shop import Coc3Error, Coc3ShopClient
 
 ORIGIN_PAGE = 'https://dev.coc.10086.cn/coc3/canvas/rightsmarket-h5-canvas/online/'
 ACTIVITY_ID = 17926

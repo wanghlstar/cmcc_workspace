@@ -64,6 +64,11 @@ import sys
 import time
 import urllib.request
 
+try:
+    from .sms_forwarder import open_default as open_forwarder
+except ImportError:
+    from sms_forwarder import open_default as open_forwarder
+
 # ---------------------------------------------------------------- 设备表
 
 # 设备表默认留空：请用环境变量配置自己的猫池，例如
@@ -102,6 +107,7 @@ def _load_devices():
 
 
 DEVICES = _load_devices()
+PHONE_ALIASES = {}
 
 
 def pool_phones():
@@ -143,6 +149,20 @@ _RE_KEYCODE = re.compile(
 )
 # 兜底时排除这些不可能是验证码的 6 位串
 _BAD_CODES = {"123456", "000000", "111111", "666666", "888888"}
+_RE_CARD_MASKED = re.compile(r"卡槽[：:]\s*(\d{11})\s*(?:（卡(\d)）)?\s*([^<\s\\\"]*)")
+
+
+class _MaskedCard:
+    """「↑卡槽：13640877440（卡1）从化13」型记录的收信卡兜底。"""
+
+    __slots__ = ("_phone", "_name")
+
+    def __init__(self, phone, name=""):
+        self._phone = phone
+        self._name = name
+
+    def group(self, i):
+        return (self._phone, self._name)[i - 1] if i in (1, 2) else ""
 
 
 def _parse(raw):
@@ -154,6 +174,10 @@ def _parse(raw):
     for idx, m in enumerate(marks):
         body = txt[m.end() : marks[idx + 1].start() if idx + 1 < len(marks) else len(txt)]
         card = _RE_CARD.search(body)
+        if not card:
+            masked = _RE_CARD_MASKED.search(body)
+            if masked:
+                card = _MaskedCard(masked.group(1), masked.group(3) or "")
         slot = _RE_SLOT.search(body)
         sender = _RE_SENDER.search(body)
         when = _RE_WHEN.search(body)
@@ -248,6 +272,22 @@ def now():
     return time.strftime("%Y-%m-%d %H:%M:%S")
 
 
+SINCE_SKEW_SECONDS = 10
+
+
+def _sms_time_ok(sms_time, since):
+    """这条短信是否算 since 之后的新短信（含几秒时钟偏差）。"""
+    if not sms_time:
+        return False
+    if sms_time >= since:
+        return True
+    try:
+        fmt = "%Y-%m-%d %H:%M:%S"
+        return time.mktime(time.strptime(since, fmt)) - time.mktime(time.strptime(sms_time, fmt)) <= SINCE_SKEW_SECONDS
+    except (ValueError, OverflowError):
+        return False
+
+
 def code_of(text):
     """从短信正文里抠 6 位验证码。
 
@@ -273,17 +313,46 @@ def find_code(phone, since=None, timeout=180, poll=3.0, verbose=True):
     """
     phone = str(phone or "").strip()
     ip = device_of(phone)
+    accepted = {phone}
+    alias = PHONE_ALIASES.get(phone)
+    if alias:
+        accepted.add(alias)
+    forwarder_since = None
+    if since is not None:
+        if isinstance(since, (int, float)):
+            forwarder_since = float(since) - SINCE_SKEW_SECONDS
+        else:
+            try:
+                forwarder_since = time.mktime(time.strptime(str(since), "%Y-%m-%d %H:%M:%S")) - SINCE_SKEW_SECONDS
+            except (ValueError, OverflowError):
+                forwarder_since = False
     t0 = time.time()
     deadline = t0 + timeout
     while time.time() < deadline:
+        if forwarder_since is not False:
+            rows = []
+            for number in sorted(accepted):
+                try:
+                    rows.extend(open_forwarder().recent(number, since_epoch=forwarder_since, limit=50))
+                except Exception:
+                    continue
+            rows.sort(key=lambda row: row.get("received_at", 0), reverse=True)
+            for row in rows:
+                c = code_of(row.get("text", ""))
+                if c:
+                    if verbose:
+                        print("[code] SmsForwarder %s 验证码=%s 发件=%s"
+                              % (row.get("phone"), c, row.get("sender")))
+                    return c
         records = fetch_device(ip, deadline=deadline) if ip else fetch_all(deadline=deadline)
         for r in records:
-            if r["card"] != phone:
+            if r["card"] not in accepted:
                 continue
             if since:
                 # 发码前已存在的短信不能当成这次的新验证码；没有时间的记录
                 # 无法判断新旧，也必须跳过，避免把旧码自动填进当前流程。
-                if not r["sms_time"] or r["sms_time"] < since:
+                # 手机/短信中心时钟可能比服务器慢几秒，比较时留 SINCE_SKEW_SECONDS 余量。
+                if not _sms_time_ok(r["sms_time"], since):
                     continue
             c = code_of(r["text"])
             if c:

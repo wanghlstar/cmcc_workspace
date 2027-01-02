@@ -216,6 +216,21 @@ class CouponUseManager(CouponOrdersMixin, CouponRedemptionMixin):
             self.device_states = updated
             return saved
 
+    def sms_target(self, operation_id):
+        """这个用券操作对应的手机号，给猫池自动接码用。
+
+        只做只读查询，不触碰操作锁和过期逻辑：取不到号就返回空串，
+        前端会退化成手动输入验证码。
+        """
+        if not isinstance(operation_id, str):
+            return ''
+        with self.lock:
+            operation = self.operations.get(operation_id)
+        user = getattr(operation, 'user', None) if operation is not None else None
+        if not isinstance(user, dict):
+            return ''
+        return str(user.get('number') or '')
+
     def _expire_pending(self):
         now = time.time()
         cutoff = now - RECORD_RETENTION_SECONDS

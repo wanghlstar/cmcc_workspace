@@ -217,8 +217,13 @@ class HebaoScheduler:
             if key != 'queried_at':
                 self._record(login_id, key, value)
         # 官方已确认当天完成的动作，清掉同日的待核实意图。
-        done = {'sign': observation['sign-exchange'].get('day_signed'),
-                'exchange': observation['sign-exchange'].get('monthly_awarded')}
+        sign_exchange = observation['sign-exchange']
+        lead = observation['lead-generation']
+        new_year = observation['new-year-red-packet']
+        done = {'sign': sign_exchange.get('day_signed'),
+                'exchange': sign_exchange.get('monthly_awarded'),
+                'lead-claim': bool(lead.get('known')) and bool(lead.get('received')),
+                'new-year-join': bool(new_year.get('known')) and bool(new_year.get('received'))}
         cleared = [action for action, value in done.items()
                    if value and self._pending_key(login_id, action) in self.data['pending']]
         if cleared:
@@ -243,19 +248,14 @@ class HebaoScheduler:
         state = prize_state(client.query_my_prize_info(target))
         return state['received'], state['known']
 
-    def _submit(self, login_id, action, client):
-        def journal():
-            def edit(draft):
-                draft['pending'][self._pending_key(login_id, action)] = self._now().isoformat(timespec='seconds')
-            self._change(edit)
-
+    def _submit(self, login_id, action, client, before_submit):
         if action == 'sign':
-            return client.sign(before_submit=journal)
+            return client.sign(before_submit=before_submit)
         if action == 'exchange':
-            return client.exchange_coupon(before_submit=journal)
+            return client.exchange_coupon(before_submit=before_submit)
         if action == 'lead-claim':
-            return client.claim_lead(before_submit=journal)
-        return client.join_new_year(before_submit=journal)
+            return client.claim_lead(before_submit=before_submit)
+        return client.join_new_year(before_submit=before_submit)
 
     def _clear_pending(self, login_id, action):
         def edit(draft):
@@ -276,6 +276,7 @@ class HebaoScheduler:
         if login_id in self.running:
             raise HebaoError('该账号的和包操作正在执行，请稍候。', 'BUSY', 409)
         self.running.add(login_id)
+        sent = {'value': False}
         try:
             if action == 'query':
                 return self._query(login_id, authorization)
@@ -290,7 +291,13 @@ class HebaoScheduler:
                 if done:
                     return {'status': 'already_done', 'action': action, 'submitted': False,
                             'message': '官方记录显示今日已完成，未重复提交。'}
-                result = self._submit(login_id, action, client)
+                def journal():
+                    sent['value'] = True
+                    def edit(draft):
+                        draft['pending'][self._pending_key(login_id, action)] = self._now().isoformat(timespec='seconds')
+                    self._change(edit)
+
+                result = self._submit(login_id, action, client, journal)
                 # 提交后必须回查官方记录，并以官方记录为准；回查不了就如实保留待核实。
                 try:
                     after_done, after_known = self._official_done(client, action)
@@ -312,8 +319,9 @@ class HebaoScheduler:
         except HebaoError as error:
             if error.uncertain:
                 # 结果不确定：保留 pending，禁止自动重放。
-                return {'status': 'uncertain', 'action': action, 'submitted': False,
-                        'message': '官方结果暂未核实，请刷新查询；本包不会自动重放。'}
+                return {'status': 'uncertain', 'action': action, 'submitted': bool(sent['value']),
+                        'message': ('提交请求已发出，官方结果暂未核实，请刷新查询；本包不会自动重放。'
+                                    if sent['value'] else '官方结果暂未核实，请刷新查询；本包不会自动重放。')}
             if error.definitive_rejection:
                 # 官方明确拒绝（未受理），不属于“不确定”，可以清除意图。
                 self._clear_pending(login_id, action)

@@ -6,6 +6,7 @@ from workspace.accounts.login import AppCredentialError
 from workspace.ui_assets import render_ui_page
 
 from .client import WelfareOfficerError
+from .diy import DiyError
 from .scheduler import SCOPE, WelfareOfficerScheduler
 
 
@@ -14,7 +15,8 @@ class Controller:
     cleanup_storage_prefixes = ()
     cleanup_credential_scopes = ()
 
-    def __init__(self, credentials, accounts, storage, automation=None, lingxi_token_provider=None):
+    def __init__(self, credentials, accounts, storage, automation=None, lingxi_token_provider=None,
+                 credential_cache=None):
         self.deleted = False
 
         def lingxi_token_for(login_id):
@@ -33,6 +35,7 @@ class Controller:
 
         self.scheduler = WelfareOfficerScheduler(credentials, accounts, storage=storage,
                                                  automation=automation,
+                                                 credential_cache=credential_cache,
                                                  lingxi_token_for=lingxi_token_for)
 
     def metadata(self):
@@ -52,7 +55,8 @@ class Controller:
 def register(app, credentials, accounts, storage):
     controller = Controller(credentials, accounts, storage,
                             automation=app.extensions.get('account_automation'),
-                            lingxi_token_provider=app.extensions.get('lingxi_token_provider'))
+                            lingxi_token_provider=app.extensions.get('lingxi_token_provider'),
+                            credential_cache=app.extensions.get('credential_cache'))
     blueprint = Blueprint('welfare_officer', __name__, template_folder='templates',
                           static_folder='static', static_url_path='/activities/welfare-officer/static')
 
@@ -62,8 +66,9 @@ def register(app, credentials, accounts, storage):
             raise WelfareOfficerError('该活动已永久移除。', 'PLATFORM_DELETED', 410)
 
     @blueprint.errorhandler(WelfareOfficerError)
+    @blueprint.errorhandler(DiyError)
     def error_handler(error):
-        return jsonify(error=str(error), code=error.code), error.status
+        return jsonify(error=str(error), code=error.code, uncertain=bool(getattr(error, 'uncertain', False))), error.status
 
     @blueprint.get('/welfare-officer')
     def page():

@@ -64,6 +64,24 @@ window.addEventListener('message',function(event){
   };
   document.head.appendChild(script);
 });
+// 官方 SDK 把 _zw_kvani5r 写在 /static 路径下；c1 请求的 URL 在 /coupon-verification 下，
+// 浏览器不会带这个 cookie。发请求前把 iframe 里能读到的 lid 补进 query，后端兜底使用。
+(function(){
+  if(typeof XMLHttpRequest==='undefined')return;
+  var openXhr=XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open=function(method,url){
+    try{
+      var href=typeof url==='string'?url:String(url||'');
+      if(href.indexOf('/coupon-verification/wallet/udid/c1')>=0&&!/[?&]risk_lid=/.test(href)){
+        var hit=/(?:^|;\s*)_zw_kvani5r=([^;]*)/.exec(document.cookie||'');
+        if(hit&&hit[1]&&hit[1].length<=8192){
+          arguments[1]=href+(href.indexOf('?')>=0?'&':'?')+'risk_lid='+encodeURIComponent(hit[1]);
+        }
+      }
+    }catch(_){}
+    return openXhr.apply(this,arguments);
+  };
+})();
 if(window.location.origin&&window.location.origin!=='null'){
   window.parent.postMessage({type:'coupon-risk-ready'},window.location.origin);
 }

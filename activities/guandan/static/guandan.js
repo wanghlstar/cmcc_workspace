@@ -144,9 +144,20 @@
       const draw = node('button', 'quiet', '抽奖…'); draw.type = 'button';
       draw.disabled = drawDisabled(account);
       draw.addEventListener('click', () => openDraw(account));
-      const records = node('button', 'quiet', '记录'); records.type = 'button';
-      records.addEventListener('click', () => showRecords(account));
-      buttons.append(query, draw, records);
+    const records = node('button', 'quiet', '记录'); records.type = 'button';
+    records.addEventListener('click', () => showRecords(account));
+    buttons.append(query, draw, records);
+    if (account.pending) {
+      const release = node('button', 'quiet', '解除待核实'); release.type = 'button';
+      release.disabled = account.running || busy.has(account.id) || account.status !== 'active';
+      release.addEventListener('click', () => {
+        if (window.confirm('请先在中国移动官方抽奖记录中核实：只有确认官方确实没有本次待核实的抽奖记录，'
+            + '才能解除锁定。\n\n解除后再次抽奖会作为一次新的提交；如果官方其实已中奖，请勿解除。\n\n确认官方没有本次抽奖记录并解除待核实？')) {
+          run(account, 'release', true);
+        }
+      });
+      buttons.append(release);
+    }
       if (account.status !== 'active') {
         const login = node('button', 'quiet', '重新登录'); login.type = 'button';
         login.dataset.accountWindow = ''; login.dataset.accountRelogin = account.id; buttons.append(login);
@@ -199,10 +210,12 @@
       }
     }
   }
-  async function run(account, kind) {
+  async function run(account, kind, confirmed = false) {
     busy.add(account.id); render(); feedback('');
     try {
-      const result = await api('/api/guandan/run', {id:account.id, kind});
+      const payload = {id:account.id, kind};
+      if (confirmed) payload.confirmed = true;
+      const result = await api('/api/guandan/run', payload);
       feedback(result.message || '已完成。', true);
     } catch (error) { feedback(error.message); }
     finally { busy.delete(account.id); await refresh(); }

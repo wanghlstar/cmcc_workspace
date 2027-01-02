@@ -1,12 +1,17 @@
 """HTTP security middleware: workspace CSRF, exact-scheme Origin, JSON guard, and CSP headers."""
 from __future__ import annotations
 
+import base64
+import hashlib
 import hmac
+import re
 import secrets
+from pathlib import Path
 
 from flask import jsonify, request, session
 
 from workspace.platform_manager import PACKAGE_UPLOAD_PATH
+from workspace.sms_forwarder import is_public_path
 from workspace.ui_assets import apply_ui_response_headers
 
 CSRF_EXEMPT_DESKTOP_PATHS = frozenset(('/_desktop/open', '/_desktop/quit'))
@@ -24,6 +29,18 @@ EMBEDDABLE_ACTIVITY_PATHS = frozenset((
     '/migu-video',
     '/qwhd-gifts',
 ))
+
+
+def _inline_script_digest(app, filename: str) -> str:
+    """CSP hash of the page's inline script; computed from the served file instead of hard-coded."""
+    try:
+        raw = (Path(app.static_folder) / filename).read_bytes()
+    except (OSError, TypeError):
+        return ''
+    match = re.search(rb'<script>(.*?)</script>', raw, re.S)
+    if not match:
+        return ''
+    return base64.b64encode(hashlib.sha256(match.group(1)).digest()).decode('ascii')
 
 
 def workspace_csrf_token() -> str:
@@ -51,6 +68,8 @@ def register_security_middleware(app) -> None:
 
     @app.before_request
     def local_network_access():
+        if is_public_path(request.path):
+            return None
         origin = request.headers.get('Origin')
         expected_origin = request.host_url.rstrip('/')
         if origin and origin.rstrip('/') != expected_origin and request.path not in CSRF_EXEMPT_PATHS:
@@ -108,8 +127,10 @@ def register_security_middleware(app) -> None:
                 "connect-src 'self'; img-src 'self' data: blob:; frame-ancestors 'self'"
             )
         elif request.path == '/static/coupon-risk.html':
+            digest = _inline_script_digest(app, 'coupon-risk.html')
+            script_src = f"script-src 'self' 'sha256-{digest}'" if digest else "script-src 'self'"
             response.headers['Content-Security-Policy'] = (
-                "default-src 'none'; script-src 'self' 'sha256-jaXSMZkH6ElxynB94tatvuV5ECHT5Cc1Pbwl6nn3qK8='; "
+                f"default-src 'none'; {script_src}; "
                 "connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; object-src 'none'"
             )
         apply_ui_response_headers(response)

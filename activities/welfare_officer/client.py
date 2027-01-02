@@ -4,16 +4,19 @@ from __future__ import annotations
 from datetime import datetime
 import html
 import json
+import logging
 import re
 import secrets
 import uuid
 from urllib.parse import parse_qs, urlsplit
 
-from activities.diy.client import DiyClient, DiyError, read_code
+from .diy import DiyClient, DiyError, read_code
 from features.lingxi.client import CHAT_URL, LingxiError, chat_lines, parse_sse
 from recharge.cmcc import APP_UA, SHANGHAI
 from workspace.feature_runtime import feature_running
 from workspace.http_transport import CurlHttpVersion, RequestException, requests
+
+log = logging.getLogger('activity.welfare_officer')
 
 ENTRY = ('https://wx.10086.cn/qwhdhub/diy-client/1126095600'
          '?A_C_CODE=2klZWiQDtZ&channelId=P00000119582&yx=1608082001')
@@ -100,10 +103,20 @@ def _chat_payload(message: str) -> dict:
 
 
 class WelfareOfficerClient(DiyClient):
+    scope = 'welfare-officer'
+    entry = ENTRY
+    READ_PREFIXES = (
+        API + '/diyQueryClockInRecordList', API + '/diyQueryAllPrize', API + '/diyQueryPrizeList',
+    )
+    WRITE_PREFIXES = (API + '/diyFinishClockIn', API + '/diyLotterySafely')
+
     def __init__(self, credentials_provider, *, lingxi_token=None, now=None, **kwargs):
         super().__init__(credentials_provider, **kwargs)
         self.lingxi_token = lingxi_token
         self.now = now or (lambda: datetime.now(SHANGHAI))
+
+    def _has_pending(self, action):
+        return bool(self.write_guard is not None and self.write_guard.pending_action() == action)
 
     def _lingxi_clock_link(self, auth_code: str) -> tuple[str, str]:
         if not feature_running():
@@ -115,7 +128,7 @@ class WelfareOfficerClient(DiyClient):
             raise WelfareOfficerError('尚未配置灵犀授权。', 'LINGXI_AUTH_REQUIRED', 401)
         response = None
         parts: list[str] = []
-        session = requests.Session(impersonate='chrome')
+        session = self.session_factory()
         try:
             response = session.post(
                 CHAT_URL, json=_chat_payload(REQUEST_TEXT),
@@ -162,7 +175,7 @@ class WelfareOfficerClient(DiyClient):
 
     def _coc_sign_record(self, token: str, url: str) -> str:
         snapshot = self._snapshot()
-        with requests.Session(impersonate='chrome') as client:
+        with self.session_factory() as client:
             client.headers.update({'User-Agent': APP_UA, 'Origin': COC_ORIGIN,
                                    'Referer': url, 'Content-Type': 'application/json;charset=UTF-8'})
             try:
@@ -172,19 +185,37 @@ class WelfareOfficerClient(DiyClient):
                     'jsid': snapshot['cookie'],
                 }, timeout=(10, 25))
                 payload = login.json()
-                phone = (payload.get('data') or {}).get('token') if isinstance(payload, dict) else None
-                if not phone:
-                    return '官方活动登录未返回令牌'
+            except (RequestException, ValueError) as error:
+                raise WelfareOfficerError('官方活动登录请求失败：' + str(error)[:120],
+                                          'COC_NETWORK') from error
+            phone = (payload.get('data') or {}).get('token') if isinstance(payload, dict) else None
+            if not phone:
+                return '官方活动登录未返回令牌'
+            # 从这里开始才会产生真实打卡提交：先落盘“待核实”，再发送。
+            self._begin_write('clock_in', {'weekday': 0, 'channel': 'COC'})
+            try:
                 response = client.post(COC_BASE + '/cmpp-manage/task/insertSignRecord',
                                        json={'token': token}, headers={'phone': phone},
                                        timeout=(10, 25))
+                if response.status_code != 200:
+                    raise WelfareOfficerError(
+                        '官方打卡 HTTP %s，提交结果待核实。' % response.status_code,
+                        'COC_HTTP', 502, uncertain=True)
                 body = response.json()
             except (RequestException, ValueError) as error:
-                raise WelfareOfficerError('官方打卡请求失败：' + str(error)[:120], 'COC_NETWORK') from error
+                raise WelfareOfficerError(
+                    '官方打卡请求异常，提交结果待核实：' + str(error)[:120],
+                    'COC_NETWORK', 502, uncertain=True) from error
+            except WelfareOfficerError as error:
+                self._uncertain_write('clock_in', error)
+                raise
         if not isinstance(body, dict):
-            return '官方打卡响应格式异常'
+            self._uncertain_write('clock_in', '官方打卡响应格式异常')
+            raise WelfareOfficerError('官方打卡响应格式异常，提交结果待核实。',
+                                      'COC_RESPONSE', 502, uncertain=True)
         if body.get('resultCode') in (0, -9014):
             return ''
+        self._reject_write('clock_in')
         return str(body.get('msg') or body.get('resultCode') or '官方未确认打卡')
 
     def _clock_in(self, client, referer, weekday: int) -> str:
@@ -192,21 +223,36 @@ class WelfareOfficerClient(DiyClient):
             return '今日（%s）暂不支持自动打卡' % WEEKDAY_LABELS[weekday]
         try:
             token, url = self._lingxi_clock_link(self.lingxi_token())
-            if weekday == 0:
-                return self._coc_sign_record(token, url)
-            channel = DAY_CHANNELS[weekday]
+        except (WelfareOfficerError, DiyError, LingxiError) as error:
+            return str(error)
+        if weekday == 0:
+            return self._coc_sign_record(token, url)
+        channel = DAY_CHANNELS[weekday]
+        self._begin_write('clock_in', {'weekday': weekday, 'channel': channel})
+        try:
             result = self._call(client, url,
                 API + '/diyFinishClockIn?enableSessionTokenTrust=true',
                 method='POST', body={'lxParam': token, 'channelName': channel}, writing=True)
-        except (WelfareOfficerError, DiyError, LingxiError) as error:
+        except DiyError as error:
+            if error.uncertain or error.code == 'APP_LOGIN_REQUIRED':
+                self._uncertain_write('clock_in', error)
+                raise
+            self._reject_write('clock_in')
             return str(error)
+        except WelfareOfficerError as error:
+            self._uncertain_write('clock_in', error)
+            raise
         if not isinstance(result, dict):
-            return '官方打卡响应格式异常'
+            self._uncertain_write('clock_in', '官方打卡响应格式异常')
+            raise WelfareOfficerError('官方打卡响应格式异常，结果待核实。',
+                                      'UPSTREAM_FORMAT', 502, uncertain=True)
         if result.get('code') == 'SUCCESS' and isinstance(result.get('data'), dict) \
                 and result['data'].get('status') is True:
             return ''
         if result.get('msg') == '今日已打卡':
+            self._reject_write('clock_in')
             return ''
+        self._reject_write('clock_in')
         return str(result.get('msg') or result.get('code') or '官方未确认打卡')
 
     def run(self, entry=ENTRY):
@@ -228,6 +274,7 @@ class WelfareOfficerClient(DiyClient):
                               for row in mine_rows if str(row.get('level', '')).isdigit()}
             prizes = catalog if isinstance(catalog, list) else []
             messages, claimed_now = [], []
+            unverified, failed = False, False
             weekday = self.now().weekday()
             today_name = WEEKDAY_NAMES[weekday]
             today_checked = any(isinstance(row, dict) and row.get('weekData') == today_name
@@ -238,6 +285,7 @@ class WelfareOfficerClient(DiyClient):
                     messages.append('今日（%s）暂不支持自动打卡' % WEEKDAY_LABELS[weekday])
                 else:
                     error = self._clock_in(client, referer, weekday)
+                    verified_clock = False
                     try:
                         clock = read_code(self._call(client, referer,
                             API + '/diyQueryClockInRecordList', method='POST', body={}),
@@ -246,14 +294,31 @@ class WelfareOfficerClient(DiyClient):
                         count = sum(1 for row in rows if isinstance(row, dict) and row.get('status'))
                         today_checked = any(isinstance(row, dict) and row.get('weekData') == today_name
                                             and row.get('status') is True for row in rows)
+                        verified_clock = True
                     except DiyError as verify_error:
                         messages.append('今日打卡复查失败：%s' % verify_error)
                     if today_checked:
+                        self._confirm_write('clock_in')
+                        log.info('福利官今日打卡已由官方记录确认')
                         messages.append('今日打卡成功')
                     elif error:
+                        if self._has_pending('clock_in'):
+                            self._uncertain_write('clock_in', error)
+                            unverified = True
+                        else:
+                            failed = True
+                        log.warning('福利官今日打卡未完成：%s', error)
                         messages.append('今日打卡失败：%s' % error)
+                    elif verified_clock:
+                        # 接口“成功”但官方进度尚未显示：按待核实保存，下次先只读核对。
+                        self._uncertain_write('clock_in', '复查未确认')
+                        unverified = True
+                        log.warning('福利官打卡接口已返回但复查未确认，已保留待核实')
+                        messages.append('今日打卡接口已返回，但复查未确认，已保存待核实')
                     else:
-                        messages.append('今日打卡接口已返回，但复查未确认')
+                        unverified = True
+                        log.warning('福利官打卡复查失败，已保留待核实')
+                        messages.append('今日打卡接口已返回，但复查请求失败，已保存待核实')
             for level, threshold, default_name in LEVELS:
                 name = next((str(row.get('name') or '') for row in prizes
                              if isinstance(row, dict) and row.get('level') == level), default_name)
@@ -268,19 +333,27 @@ class WelfareOfficerClient(DiyClient):
                     else:
                         messages.append('%s：已领取' % name)
                     continue
+                if level in self._blocked_levels():
+                    messages.append('%s：本周领取结果待核实，不自动重试' % name)
+                    continue
                 if count < threshold:
                     continue
+                self._begin_write('claim', {'level': level, 'name': name})
                 try:
                     result = read_code(self._call(client, referer, API + '/diyLotterySafely',
                         method='POST', body={'level': level, 'batchFlag': False}, writing=True),
                         stage='领取福利官奖品', writing=True)
                 except DiyError as error:
                     if error.code in ('NOT_WON', 'EXPIRED', 'SOLD_OUT'):
+                        self._reject_write('claim')
+                        log.info('福利官 %s 未领取：%s', name, error)
                         messages.append('%s：%s' % (name, error))
                         continue
+                    self._uncertain_write('claim', error)
                     raise
                 first = result[0] if isinstance(result, list) and result and isinstance(result[0], dict) else {}
                 if first.get('claimStatus') == 'NO_STOCK':
+                    self._reject_write('claim')
                     messages.append('%s：已抢光' % name)
                     continue
                 after = read_code(self._call(client, referer, API + '/diyQueryPrizeList',
@@ -289,12 +362,59 @@ class WelfareOfficerClient(DiyClient):
                                and str(row.get('couponStatus') or '').upper() != 'NO_STOCK'
                                for row in (after if isinstance(after, list) else []))
                 if not verified:
-                    messages.append('%s：领取接口已返回，但复查未查到，请稍后刷新确认' % name)
+                    self._uncertain_write('claim', '领取复查未查到')
+                    unverified = True
+                    log.warning('福利官 %s 领取接口已返回但复查未查到，已保留待核实', name)
+                    messages.append('%s：领取接口已返回，但复查未查到，已保存待核实' % name)
                     continue
+                self._confirm_write('claim')
                 claimed_now.append(level)
                 prize = str(first.get('prizeName') or first.get('name') or '')
+                log.info('福利官领取成功：%s %s', name, prize)
                 messages.append('%s：领取成功%s' % (name, '（%s）' % prize if prize else ''))
             if not any(level in claimed or level in claimed_now for level, _, _ in LEVELS):
                 messages.append('本周打卡 %d 次，满 3/5/7 次可领 0.5/2/3 元话费兑换券' % count)
-            return {'state': 'done', 'count': count, 'claimed_levels': sorted(claimed | set(claimed_now)),
-                    'message': '；'.join(messages)}
+            result = {'state': 'uncertain' if unverified else ('failed' if failed else 'done'), 'count': count,
+                      'claimed_levels': sorted(claimed | set(claimed_now)),
+                      'uncertain': unverified, 'message': '；'.join(messages)}
+            log.info('福利官执行结束：state=%s count=%s claimed=%s', result['state'], count,
+                     result['claimed_levels'])
+            return result
+
+    def reconcile_pending(self, pending):
+        """只读核对上次结果不确定的写入；绝不再次提交。"""
+        action = str((pending or {}).get('action') or '')
+        detail = (pending or {}).get('detail') or {}
+        day = str((pending or {}).get('day') or '')
+        today = self.now().date().isoformat()
+        if action == 'clock_in' and day and day != today:
+            return {'verdict': 'expired', 'message': '上一日的打卡结果无法再核实，保留官方记录为准'}
+        with self.session(ENTRY) as (client, referer):
+            if action == 'clock_in':
+                clock = read_code(self._call(client, referer,
+                    API + '/diyQueryClockInRecordList', method='POST', body={}),
+                    stage='福利官打卡待核实')
+                rows = clock if isinstance(clock, list) else []
+                today_name = WEEKDAY_NAMES[self.now().weekday()]
+                confirmed = any(isinstance(row, dict) and row.get('weekData') == today_name
+                                and row.get('status') is True for row in rows)
+                return {'verdict': 'done' if confirmed else 'not_done',
+                        'message': '官方打卡记录已确认' if confirmed else '官方打卡记录尚未确认，可重新执行当日任务'}
+            if action == 'claim':
+                mine = read_code(self._call(client, referer, API + '/diyQueryPrizeList',
+                    method='POST', body={}), stage='福利官奖品待核实')
+                rows = mine if isinstance(mine, list) else []
+                level = str(detail.get('level'))
+                confirmed = any(isinstance(row, dict) and str(row.get('level')) == level for row in rows)
+                if confirmed:
+                    return {'verdict': 'done', 'message': '官方奖品记录已确认'}
+                if day and day != today:
+                    # 官方记录跨日仍未查到：该次提交视为未生效，不跨日重放同一动作。
+                    return {'verdict': 'expired', 'message': '上一日领取未被官方记录确认，本次不重放'}
+                return {'verdict': 'unknown',
+                        'message': '官方奖品记录尚未查到，已保留待核实，不会自动重复领取'}
+        return {'verdict': 'unknown', 'message': '无法识别的待核实写入'}
+
+    def _blocked_levels(self):
+        fn = getattr(self.write_guard, 'blocked_levels', None)
+        return tuple(fn()) if callable(fn) else ()

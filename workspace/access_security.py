@@ -16,6 +16,7 @@ from werkzeug.wrappers import Request, Response
 
 from workspace.accounts.storage import LoginStorageError
 from workspace.network_access import classify_access_host, is_loopback_peer
+from workspace.sms_forwarder import is_public_path
 from workspace.ui_assets import access_public_assets, render_ui_page
 
 COOKIE_NAME = 'workspace_access'
@@ -185,7 +186,8 @@ class AccessGate:
                 }, ensure_ascii=False), status=503, mimetype='application/json')
             else:
                 error = Response(detail, status=503, mimetype='text/plain; charset=utf-8')
-        elif incoming.path in self.PUBLIC or incoming.path in self._public_ui_assets():
+        elif (incoming.path in self.PUBLIC or incoming.path in self._public_ui_assets()
+              or is_public_path(incoming.path)):
             return self.application(environ, start_response)
         else:
             state = self.security.status(local, incoming.cookies.get(COOKIE_NAME))

@@ -67,6 +67,73 @@ ACTIVITIES = {
         'chance_note': '抽奖次数需在 App/站外完成任务（关注公众号、微博，订购小红书/抖音资格券）获得，'
                        '纯协议无法获取；本页只能查询并消耗账号已有的次数。',
     },
+    'weekly': {
+        'key': 'weekly',
+        'title': '周周有权益 · 周周好礼翻牌',
+        'page_path': 'zzcj3',
+        'page_id': '21183',
+        'activity_id': 17765,
+        'channel_code': 'P00000152630',
+        'start_at': '2026-10-01T00:00:00+08:00',
+        'end_at': '2027-03-31T23:59:59+08:00',
+        'prizes': ['美团 188 元券包', '青桔 19.9 元出行券包', 'CoCo 5.5 元 2 选 1 券',
+                   '一嗨租车 35 元无门槛券', '一嗨租车 30 元无门槛券', '美团出行省钱卡'],
+        'tasks': [{'task_id': 3146, 'name': '访问移动爱购商城'},
+                  {'task_id': 3144, 'name': '浏览我的权益页'},
+                  {'task_id': 3152, 'name': '访问爱购直播间'},
+                  {'task_id': 3145, 'name': '浏览签到有礼活动'},
+                  {'task_id': 3151, 'name': '浏览铂金会员页面'},
+                  {'task_id': 3148, 'name': '逛甄选专区'},
+                  {'task_id': 3150, 'name': '逛 19.9 元特价专区'},
+                  {'task_id': 3149, 'name': '逛九州好物专区'},
+                  {'task_id': 3147, 'name': '浏览探索频道'}],
+        'external_chances': False,
+        'chance_note': '每月首次访问活动页可得 2 次翻牌机会，每周来访可额外获得 1 次，完成页面指定访问任务还可获得次数；'
+                       '每个用户每月首次翻牌必得奖品，所有次数仅限当月使用，以官方查询为准。',
+    },
+    'daily2': {
+        'key': 'daily2',
+        'title': '日日领好礼 · 累签第 2 天抽奖',
+        'page_path': '271rrlhlbld',
+        'page_id': '25127',
+        'activity_id': 17788,
+        'channel_code': 'P00000133404',
+        'start_at': '2026-10-10T00:00:00+08:00',
+        'end_at': '2027-01-31T23:59:59+08:00',
+        'prizes': ['100MB 流量日包券', '2 元话费兑换券'],
+        'tasks': [{'task_id': 0, 'name': '单月累计签到 2 日'}],
+        'external_chances': True,
+        'chance_note': '新版规则按自然月累计签到 2 日可抽 100MB 流量日包券或 2 元话费兑换券，每档每自然月仅可参加一次。本页不代签、不代领，仅查询并消耗已有次数。',
+    },
+    'daily3': {
+        'key': 'daily3',
+        'title': '日日领好礼 · 累签第 3 天抽奖',
+        'page_path': '271rrlhlbld',
+        'page_id': '25127',
+        'activity_id': 17789,
+        'channel_code': 'P00000133404',
+        'start_at': '2026-10-10T00:00:00+08:00',
+        'end_at': '2027-01-31T23:59:59+08:00',
+        'prizes': ['500MB 流量日包券', '5 元话费兑换券', '66 元话费兑换券'],
+        'tasks': [{'task_id': 0, 'name': '单月累计签到 3 日'}],
+        'external_chances': True,
+        'chance_note': '新版规则按自然月累计签到 3 日可抽 500MB 流量日包券、5 元或 66 元话费兑换券，每档每自然月仅可参加一次。本页不代签、不代领，仅查询并消耗已有次数。',
+    },
+    'golden_egg': {
+        'key': 'golden_egg',
+        'title': '日日领好礼 · 砸金蛋每日抽奖',
+        'page_path': '271rrlhlbld',
+        'page_id': '25127',
+        'activity_id': 18091,
+        'channel_code': 'P00000133404',
+        'start_at': '2026-12-18T00:00:00+08:00',
+        'end_at': '2027-02-28T23:59:59+08:00',
+        'prizes': ['大额话费券', '热门权益'],
+        'tasks': [{'task_id': 0, 'name': '自然月累计互动满 3 日'}],
+        'external_chances': True,
+        'chance_note': '新版规则按自然月累计互动满 3 日后，自第 3 日起每日可参与 1 次砸金蛋，有机会获得大额话费券或热门权益；'
+                       '机会需完成官方互动任务获得，本页不代互动，仅查询并消耗账号已有次数。',
+    },
 }
 
 SESSION_EXPIRED = '-516'
@@ -119,6 +186,40 @@ def _shape_hint(data):
         else:
             parts.append('%s=%s' % (name, type(value).__name__))
     return '（回执形状：%s）' % '；'.join(parts)
+
+
+_PRIZE_NAME_KEYS = ('showName', 'salesUnitName', 'prizeName', 'goodsName', 'name')
+
+
+def _prize_name(*sources):
+    """从官方回执的若干候选结构里取奖品名；取不到就返回空串，由调用方标记待核对。"""
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        for key in _PRIZE_NAME_KEYS:
+            text = str(source.get(key) or '').strip()
+            if text:
+                return text[:120]
+    return ''
+
+
+def _receipt_without_unit(value, data, record_id, record):
+    """新版回执没有 salesUnitId：按官方提示判定是否中奖，奖品名尽量取，取不到标记待核对。"""
+    note = str(value.get('msg') or value.get('message') or value.get('resultMsg') or '')
+    if '中奖' not in note:
+        raise CanvasLotteryError('官方奖品类型暂无法确认，已停止后续抽奖。' + _shape_hint(data),
+                                 'RESULT_UNCERTAIN', uncertain=True)
+    won = '未中奖' not in note
+    pools = data.get('multiPoolLotteryVOList')
+    pool_items = [item for item in pools if isinstance(item, dict)] if isinstance(pools, list) else []
+    name = _prize_name(record, data.get('activitySales'), *pool_items)
+    result = {'record_id': record_id, 'won': won,
+              'name': name or ('官方已确认中奖，奖品名称请在中国移动 App 核对' if won else '未中奖'),
+              'date': str(record.get('createTime') or '')[:30] if isinstance(record, dict) else '',
+              'needs_address': False}
+    if won and not name:
+        result['name_unverified'] = True
+    return result
 
 
 class CanvasLotteryError(Exception):
@@ -426,18 +527,20 @@ class CanvasLotteryClient:
             raise CanvasLotteryError('官方未接受本次抽奖（' + code[:32] + '）。', 'REJECTED', 409)
         sales = _first(data.get('activitySales')) if isinstance(data, dict) else None
         record = _first(data.get('lotteryRecord')) if isinstance(data, dict) else None
+        raw_record = data.get('lotteryRecord') if isinstance(data, dict) else None
         record_id = None
         if isinstance(record, dict):
             record_id = record.get('id') or record.get('recordId') or record.get('lotteryRecordId')
+        elif isinstance(raw_record, str) and raw_record.strip():
+            # 新版回执把抽奖记录直接返回成字符串（记录标识），不再包成对象。
+            record_id = raw_record.strip()
         if not isinstance(sales, dict) or record_id is None:
             raise CanvasLotteryError('官方未返回完整抽奖回执，已停止后续抽奖。' + _receipt_hint(value)
                                      + _shape_hint(data), 'RESULT_UNCERTAIN',
                                      uncertain=True)
         unit = str(sales.get('salesUnitId'))
         if unit not in ('-1', '-2', '-3') and not unit.isdigit():
-            raise CanvasLotteryError('官方奖品类型暂无法确认，已停止后续抽奖。' + _shape_hint(data),
-                                     'RESULT_UNCERTAIN',
-                                     uncertain=True)
+            return _receipt_without_unit(value, data, str(record_id), record)
         return {'record_id': str(record_id), 'won': unit != '-1',
                 'name': str(sales.get('showName') or sales.get('salesUnitName')
                             or ('未中奖' if unit == '-1' else '奖品信息待核对'))[:120],

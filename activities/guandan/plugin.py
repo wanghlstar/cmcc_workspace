@@ -88,7 +88,7 @@ def register(app, credentials, accounts, storage):
     def run():
         payload = request.get_json(silent=True)
         if (not isinstance(payload, dict) or not isinstance(payload.get('id'), str)
-                or payload.get('kind') not in ('refresh', 'draw')):
+                or payload.get('kind') not in ('refresh', 'draw', 'release')):
             raise CheckinError('请选择账号及操作。', 'INVALID_OPERATION', 400)
         return jsonify(controller.scheduler.queue(
             payload['id'], payload['kind'],

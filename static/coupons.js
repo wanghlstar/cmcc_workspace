@@ -510,6 +510,7 @@
   $('coupons-use-form').addEventListener('submit',async event=>{
     event.preventDefault();if(relogin?.required||!useOperation||useBusy||useSubmitted||captchaRequired&&!captchaToken)return;
     const generation=useGeneration;useBusy=true;useConfirming=true;useSubmitted=true;$('coupons-use-error').hidden=true;renderUseControls();
+    let submitted=false;
     try{
       const payload={operation_id:useOperation.operation_id,sms_code:$('coupons-use-code').value.trim(),charge_amount:$('coupons-use-charge').value,captcha_token:captchaToken};
       captchaToken='';
@@ -522,6 +523,7 @@
         exchangeRiskToken=risk.token;
         Object.assign(payload,{risk_token:risk.token,risk_lid:risk.lid});
       }
+      submitted=true;
       const result=await api('/api/coupons/use/confirm',payload);
       if(generation!==useGeneration)return;
       if(result.state==='accepted'){
@@ -540,8 +542,14 @@
       }
       $('coupons-use-message').textContent=(result.state==='unknown'?'结果待核实 · ':'')+result.message;
       $('coupons-use-message').hidden=false;
+      if(result.state==='failed'||result.state==='unconfirmed')useSubmitted=false;
     }catch(error){
       if(generation!==useGeneration)return;
+      if(!submitted){
+        useSubmitted=false;useConfirming=false;
+        $('coupons-use-error').textContent=error.message||'用券准备失败，请重试。';$('coupons-use-error').hidden=false;
+        return;
+      }
       if(loginRequiredCodes.includes(error.code)){useConfirming=false;useSubmitted=false;requireSharedLogin('prepare');return;}
       if(['OPERATION_MISSING','OPERATION_EXPIRED'].includes(error.code)){
         useOperation=null;useSubmitted=false;useConfirming=false;
@@ -560,7 +568,7 @@
         $('coupons-use-message').hidden=false;
         return;
       }
-      if(['SMS_REQUIRED','510002','510003','INVALID_AMOUNT','CAPTCHA_REQUIRED','RISK_INITIALIZATION_FAILED'].includes(error.code))useSubmitted=false;
+      if(error.status&&!['RESULT_UNKNOWN','RESULT_PENDING','ORDER_UNKNOWN'].includes(error.code)||['SMS_REQUIRED','510002','510003','INVALID_AMOUNT','CAPTCHA_REQUIRED','RISK_INITIALIZATION_FAILED'].includes(error.code))useSubmitted=false;
       $('coupons-use-error').textContent=error.status||error.code==='RISK_INITIALIZATION_FAILED'?error.message:'提交结果待核实，请先在中国移动 APP 中查看，本页不会自动重试。';$('coupons-use-error').hidden=false;
     }finally{if(generation===useGeneration){useBusy=false;useConfirming=false;renderUseControls();}}
   });

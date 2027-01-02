@@ -3,13 +3,15 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import datetime
+import logging
 import time
 from urllib.parse import urlsplit, urlunsplit
 
-from activities.diy.client import ORIGIN, DiyClient, DiyError, parse_entry
+from .diy import ORIGIN, DiyClient, DiyError, login_rejected
 from recharge.cmcc import APP_UA, SHANGHAI
-from workspace.feature_runtime import feature_running
 from workspace.http_transport import RequestException, requests
+
+log = logging.getLogger('activity.huashi')
 
 ENTRY = ('https://wx.10086.cn/qwhdhub/diy-client/1126086939'
          '?A_C_CODE=pXMkQhEmZ7&channelId=P00000119581')
@@ -71,27 +73,23 @@ def _wait_receive(tasks):
 
 
 class HuashiClient(DiyClient):
-    def __init__(self, credentials_provider, *, session_factory=None, now=None, sleep=None):
-        super().__init__(credentials_provider, session_factory=session_factory)
+    scope = 'huashi'
+    entry = ENTRY
+
+    def __init__(self, credentials_provider, *, session_factory=None, now=None, sleep=None,
+                 credential_cache=None, write_guard=None):
+        super().__init__(credentials_provider, session_factory=session_factory,
+                         credential_cache=credential_cache, write_guard=write_guard)
         self.now = now or time.time
         self.sleep = sleep or time.sleep
 
     @contextmanager
     def connect(self):
-        if not feature_running():
-            raise DiyError('花式宠你季已关闭，本次不再执行。', 'STOPPED', 409)
-        snapshot = self._snapshot()
-        client = self.session_factory()
-        client.headers.update({'User-Agent': APP_UA, 'Origin': ORIGIN, 'Referer': ENTRY})
-        try:
-            self._authenticate(client, snapshot, parse_entry(ENTRY))
+        with self.session(ENTRY) as (client, _referer):
             yield client
-        finally:
-            close = getattr(client, 'close', None)
-            if callable(close):
-                close()
 
-    def _call_any(self, client, path, *, method='GET', body=None, writing=False, params=None):
+    def _call_any(self, client, path, *, method='GET', body=None, writing=False, params=None,
+                  _recovered=False):
         if not path.startswith(READ_PREFIXES + WRITE_PREFIXES):
             raise ValueError('Unsupported huashi endpoint')
         headers = self._headers(REF)
@@ -105,8 +103,11 @@ class HuashiClient(DiyClient):
             raise DiyError('连接活动接口失败，本次没有自动重试。', 'NETWORK_ERROR', 502,
                            uncertain=writing) from error
         if response.status_code in (401, 403):
-            raise DiyError('共享 APP 活动会话已失效，请在账号管理重新登录。',
-                           'APP_LOGIN_REQUIRED', 401)
+            return self._retry_read(
+                client,
+                lambda flag: self._call_any(client, path, method=method, body=body,
+                                            writing=writing, params=params, _recovered=flag),
+                writing=writing, recovered=_recovered)
         if response.status_code != 200:
             raise DiyError('活动接口 HTTP %s' % response.status_code, 'UPSTREAM_HTTP', 502,
                            uncertain=writing)
@@ -115,13 +116,12 @@ class HuashiClient(DiyClient):
         except ValueError as error:
             raise DiyError('活动接口响应无法解析，请稍后主动重试。', 'UPSTREAM_FORMAT', 502,
                            uncertain=writing) from error
-        if isinstance(value, dict):
-            code = value.get('code')
-            message = str(value.get('msg') or value.get('message') or '')
-            if str(code) in ('401', '403') or any(
-                    text in message for text in ('请登录', '登录已失效', '登录失效')):
-                raise DiyError('共享 APP 活动会话已失效，请在账号管理重新登录。',
-                               'APP_LOGIN_REQUIRED', 401)
+        if login_rejected(value):
+            return self._retry_read(
+                client,
+                lambda flag: self._call_any(client, path, method=method, body=body,
+                                            writing=writing, params=params, _recovered=flag),
+                writing=writing, recovered=_recovered)
         return value
 
     @staticmethod
@@ -209,21 +209,27 @@ class HuashiClient(DiyClient):
             pick = (other or cur or [None])[0]
             if pick and pick.get('id'):
                 payload = {'prizeCode': pick['id']}
+        self._begin_write('clock_in', {'cycle_day': day, 'prize': payload.get('prizeCode')})
         try:
             value = self._post_raw(client, '/api/diySaturdayGame/clockIn', payload,
                                    '每日签到', writing=True)
         except DiyError as error:
-            if error.code in ('APP_LOGIN_REQUIRED',) or error.uncertain:
+            if error.code == 'APP_LOGIN_REQUIRED' or error.uncertain:
+                self._uncertain_write('clock_in', error)
                 raise
+            self._reject_write('clock_in')
             steps.append('签到失败：%s' % error)
             return False
         if not isinstance(value, dict):
             raise DiyError('签到响应格式异常', 'UPSTREAM_FORMAT', 502, uncertain=True)
         code = value.get('code')
         if code == 'NO_WON':
+            self._reject_write('clock_in')
             steps.append('签到返回 NO_WON（今日已签到）')
             return False
         if code in ('SUCCESS', None, 200):
+            self._confirm_write('clock_in')
+            log.info('花式宠你季签到成功（满签领奖=%s）', bool(payload))
             if payload:
                 data = value.get('data')
                 name = ''
@@ -233,6 +239,8 @@ class HuashiClient(DiyClient):
                 return True
             steps.append('签到成功')
             return True
+        self._reject_write('clock_in')
+        log.warning('花式宠你季签到未成功：%s %s', code, value.get('msg') or '')
         steps.append('签到返回：%s %s' % (code, value.get('msg') or ''))
         return False
 
@@ -281,19 +289,26 @@ class HuashiClient(DiyClient):
             return False
         wait = _int(data.get('scanTime'), 5)
         self.sleep(min(max(wait, 1), 15) + 1)
+        self._begin_write('pub_task', {'task_id': str(task.get('taskId') or ''), 'name': str(name)})
         try:
             fr = self._post_raw(client, '/api/open/_pub/task/openFinish', {'cToken': token},
                                 '任务上报', writing=True)
         except DiyError as error:
-            if error.code in ('APP_LOGIN_REQUIRED',) or error.uncertain:
+            if error.code == 'APP_LOGIN_REQUIRED' or error.uncertain:
+                self._uncertain_write('pub_task', error)
                 raise
+            self._reject_write('pub_task')
             steps.append('任务「%s」上报失败：%s' % (name, error))
             return False
         if not isinstance(fr, dict):
             raise DiyError('任务上报响应格式异常', 'UPSTREAM_FORMAT', 502, uncertain=True)
         if fr.get('success') or fr.get('data') is True or fr.get('code') in ('SUCCESS', None, 200):
+            self._confirm_write('pub_task')
+            log.info('花式宠你季任务上报成功：%s', name)
             steps.append('完成任务：%s' % name)
             return True
+        self._reject_write('pub_task')
+        log.warning('花式宠你季任务上报未成功：%s %s %s', name, fr.get('code'), fr.get('msg') or '')
         steps.append('任务「%s」上报返回：%s %s' % (name, fr.get('code'), fr.get('msg') or ''))
         return False
 
@@ -304,15 +319,24 @@ class HuashiClient(DiyClient):
         tasks = self.task_list(client)
         todo = _todo(tasks)
         steps.append('任务 %d 个，今日待做 %d 个' % (len(tasks), len(todo)))
+        blocked = self._blocked_tasks()
         for task in _wait_receive(tasks):
             name = task.get('name') or task.get('taskId')
+            if str(task.get('taskId') or '') in blocked:
+                steps.append('奖励「%s」上次领取结果待核实，今日不自动重试' % name)
+                continue
+            self._begin_write('task_reward', {'task_id': str(task.get('taskId') or ''), 'name': str(name)})
             try:
                 self._post_data(client, '/diyTask/receive', {'taskId': task.get('taskId')},
                                 '领取任务奖励', writing=True)
+                self._confirm_write('task_reward')
+                log.info('花式宠你季任务奖励已确认：%s', name)
                 steps.append('领取奖励：%s' % name)
             except DiyError as error:
-                if error.code in ('APP_LOGIN_REQUIRED',) or error.uncertain:
+                if error.code == 'APP_LOGIN_REQUIRED' or error.uncertain:
+                    self._uncertain_write('task_reward', error)
                     raise
+                self._reject_write('task_reward')
                 steps.append('领取「%s」失败：%s' % (name, error))
         manual = [task for task in todo if str(task.get('type')) in MANUAL_TYPES]
         if manual:
@@ -324,6 +348,9 @@ class HuashiClient(DiyClient):
                 continue
             task_id = str(task.get('taskId') or '')
             name = task.get('name') or task_id
+            if task_id and task_id in blocked:
+                steps.append('任务「%s」上次上报结果待核实，今日不自动重试' % name)
+                continue
             if task_id and now - float(dead.get(task_id) or 0) < DEAD_TTL:
                 continue
             kind = str(task.get('type') or '')
@@ -370,21 +397,35 @@ class HuashiClient(DiyClient):
         hm = dt.hour * 60 + dt.minute
         return 9 * 60 <= hm < 16 * 60
 
+    def _blocked_tasks(self):
+        fn = getattr(self.write_guard, 'blocked_tasks', None)
+        return tuple(str(item) for item in fn()) if callable(fn) else ()
+
+    def _blocked_draw(self):
+        fn = getattr(self.write_guard, 'blocked_draw', None)
+        return bool(fn()) if callable(fn) else False
+
     def _draw_daily(self, client, steps):
         got = []
         if self._seckill_reserve():
             steps.append('周六秒杀日：留住游戏币给 10/12/14 点三场，跳过每日抽奖')
             return got
+        if self._blocked_draw():
+            steps.append('每日抽奖上次结果待核实，今日不自动重试')
+            return got
         for _ in range(20):
-            _, gameval = self.remain(client)
+            remain_before, gameval = self.remain(client)
             if gameval < COST:
                 break
+            self._begin_write('daily_draw', {'gameval_before': gameval, 'remain_before': remain_before})
             try:
                 value = self._call_any(client, '/diyLottery/lotterySafely/' + GROUP,
                                        method='GET', writing=True)
             except DiyError as error:
-                if error.code in ('APP_LOGIN_REQUIRED',) or error.uncertain:
+                if error.code == 'APP_LOGIN_REQUIRED' or error.uncertain:
+                    self._uncertain_write('daily_draw', error)
                     raise
+                self._reject_write('daily_draw')
                 steps.append('抽奖异常：%s' % error)
                 break
             if value is None:
@@ -393,15 +434,19 @@ class HuashiClient(DiyClient):
                 raise DiyError('抽奖响应格式异常', 'UPSTREAM_FORMAT', 502, uncertain=True)
             code = value.get('code')
             if code == 'NO_WON':
+                self._confirm_write('daily_draw')
                 steps.append('抽奖未中奖（余 %d 币）' % max(gameval - COST, 0))
             elif code in ('SUCCESS', None, 200):
+                self._confirm_write('daily_draw')
                 data = value.get('data')
                 item = data[0] if isinstance(data, list) and data and isinstance(data[0], dict) \
                     else (data if isinstance(data, dict) else {})
                 name = item.get('name') or item.get('prizeName') or '奖品'
                 got.append(name)
+                log.info('花式宠你季抽奖命中：%s', name)
                 steps.append('抽中：%s' % name)
             else:
+                self._reject_write('daily_draw')
                 steps.append('抽奖返回：%s %s' % (code, value.get('msg') or ''))
                 break
             self.sleep(1.2)
@@ -467,9 +512,10 @@ class HuashiClient(DiyClient):
             self.sleep(0.5)
         return got, '；'.join(steps[-3:]) or '已执行'
 
-    def run(self, dead=None):
+    def run(self, dead=None, pending=None, skip_cache=False):
         steps, wins = [], []
         failed = uncertain = False
+        cache_attempted = False
         dead_state = dict(dead or {})
         try:
             with self.connect() as client:
@@ -479,17 +525,22 @@ class HuashiClient(DiyClient):
                 if ok or fail:
                     steps.append('任务完成 %d 个，失败 %d 个' % (ok, fail))
                 failed = fail > 0
-                try:
-                    value = self._post_raw(client, '/diyTask/queryTmpCache',
-                                           {'type': 'auto_prize'}, '缓存奖励', writing=True)
-                    data = value.get('data') if isinstance(value, dict) else {}
-                    data_list = data.get('dataList') if isinstance(data, dict) else []
-                    if isinstance(data_list, list) and data_list:
-                        steps.append('缓存领出：%s' % str(data_list[0])[:60])
-                except DiyError as error:
-                    if error.code in ('APP_LOGIN_REQUIRED',) or error.uncertain:
-                        raise
-                    steps.append('缓存领取跳过：%s' % error)
+                if skip_cache:
+                    steps.append('缓存领出今日已尝试过，跳过以免重复领取')
+                else:
+                    cache_attempted = True
+                    self._mark_cache_attempt()
+                    try:
+                        value = self._post_raw(client, '/diyTask/queryTmpCache',
+                                               {'type': 'auto_prize'}, '缓存奖励', writing=True)
+                        data = value.get('data') if isinstance(value, dict) else {}
+                        data_list = data.get('dataList') if isinstance(data, dict) else []
+                        if isinstance(data_list, list) and data_list:
+                            steps.append('缓存领出：%s' % str(data_list[0])[:60])
+                    except DiyError as error:
+                        if error.code == 'APP_LOGIN_REQUIRED' or error.uncertain:
+                            raise
+                        steps.append('缓存领取跳过：%s' % error)
                 remain, gameval = self.remain(client)
                 steps.append('抽奖前：%d 币 / %d 次' % (gameval, remain))
                 wins = self._draw_daily(client, steps)
@@ -509,8 +560,8 @@ class HuashiClient(DiyClient):
                         'steps': steps, 'wins': wins, 'uncertain': uncertain,
                         'code': error.code, 'dead': dead_state}
             failed = True
-        return {
-            'state': 'failed' if failed or uncertain else 'done',
+        result = {
+            'state': 'uncertain' if uncertain else ('failed' if failed else 'done'),
             'message': '；'.join(steps[:8]) or '完成',
             'steps': steps,
             'wins': wins,
@@ -518,7 +569,53 @@ class HuashiClient(DiyClient):
             'done_today': bool(done_today) if 'done_today' in locals() else False,
             'code': '' if not failed else 'PARTIAL_FAILED',
             'dead': dead_state,
+            'cache_attempted': cache_attempted,
         }
+        log.info('花式宠你季执行结束：state=%s uncertain=%s wins=%s steps=%s', result['state'],
+                 uncertain, wins, '；'.join(steps[:6])[:300])
+        return result
+
+    def reconcile_pending(self, pending):
+        """只读核对上次结果不确定的写入；只依据官方状态判定，不重发任何写入。"""
+        pending = pending if isinstance(pending, dict) else {}
+        action = str(pending.get('action') or '')
+        detail = pending.get('detail') or {}
+        day = str(pending.get('day') or '')
+        today = datetime.fromtimestamp(float(self.now()), SHANGHAI).date().isoformat()
+        if action not in ('clock_in', 'task_reward', 'pub_task', 'daily_draw'):
+            return {'verdict': 'unknown', 'message': '无法识别的待核实动作'}
+        with self.connect() as client:
+            if action == 'clock_in':
+                cs = self.clock_status(client)
+                if cs.get('signed'):
+                    return {'verdict': 'done', 'message': '官方签到状态已签到'}
+                if day and day != today:
+                    return {'verdict': 'expired', 'message': '上一日签到未被官方状态确认，本次不重放'}
+                return {'verdict': 'not_done', 'message': '官方签到状态尚未签到，可重新执行今日签到'}
+            if action in ('task_reward', 'pub_task'):
+                tasks = self.task_list(client)
+                task_id = str(detail.get('task_id') or '')
+                task = next((t for t in tasks if str(t.get('taskId')) == task_id), None)
+                if action == 'task_reward':
+                    if task is not None and str(task.get('taskStage')) != 'WAIT_RECEIVE':
+                        return {'verdict': 'done', 'message': '任务已不在待领取状态'}
+                    if day and day != today:
+                        return {'verdict': 'expired', 'message': '上一日任务奖励未被官方确认，本次不重放'}
+                    return {'verdict': 'unknown', 'message': '任务仍待领取，结果待官方进一步确认，不会自动重复领取'}
+                still_todo = any(str(t.get('taskId')) == task_id for t in _todo(tasks))
+                if task is not None and not still_todo:
+                    return {'verdict': 'done', 'message': '任务已不在今日待做清单'}
+                if day and day != today:
+                    return {'verdict': 'expired', 'message': '上一日任务上报结果未确认，本次不重放'}
+                return {'verdict': 'unknown', 'message': '任务仍在今日待做清单，结果待核实，不会自动重复上报'}
+            remain_now, gameval_now = self.remain(client)
+            before = _int(detail.get('gameval_before'))
+            remain_before = _int(detail.get('remain_before'))
+            if gameval_now < before or remain_now < remain_before:
+                return {'verdict': 'done', 'message': '游戏币/抽奖次数已扣减，抽奖已生效'}
+            if day and day != today:
+                return {'verdict': 'expired', 'message': '上一日抽奖结果未确认，本次不重放'}
+            return {'verdict': 'unknown', 'message': '游戏币与抽奖次数未变化，无法确认抽奖结果，已保留待核实'}
 
     def run_seckill(self, target_ts=None):
         steps, wins = [], []

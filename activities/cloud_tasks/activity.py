@@ -60,6 +60,9 @@ CLOUD_DEPENDENCY_EXCLUSIONS = {
 
 _READ_ONLY_PATHS = frozenset((TIMESTAMP_PATH, LOGIN_PATH, STATE_PATH, TASKS_PATH, SPEC_TOKEN_PATH, SURVEY_CODE_PATH))
 _AUTH_ERROR_CODES = frozenset({-1, 401, 403, 1001, 2001, 40001, 40003})
+# 官方错误表：9430 = 「账号不存在，请注册后再登录！」。统一认证换票已成功，
+# 是云盘账号体系里没有该号码；`openAccount` 与任何 marketName/sourceId 组合都
+# 无法开通（2026-12-12 实测 7 种组合），只能由本人在移动云盘注册。
 _ACCOUNT_MISSING_CODES = frozenset({9430})
 _DEVICE_REJECT_HINTS = ('设备', 'device', '风控', '风险', '安全校验')
 

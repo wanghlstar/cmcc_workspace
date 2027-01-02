@@ -1,7 +1,7 @@
 /* 年度通信人设（act-bill26）本地页面逻辑：查询 → 选择 → 确认 → 提交 → 结果核对。 */
 (function () {
   'use strict';
-  var state = { accounts: [], selected: null, campaign: null, quiz: [], answer: '' };
+  var state = { accounts: [], selected: null, campaign: null, quiz: [], answer: '', busy: false };
 
   function $(id) { return document.getElementById(id); }
   function show(node, text) { node.textContent = text; node.hidden = false; }
@@ -44,6 +44,17 @@
   function questionsOf(observation) {
     var prepare = observation && observation.prepare ? observation.prepare : null;
     return prepare && prepare.questions ? prepare.questions : [];
+  }
+
+  function authorizationToggle() {
+    var account = state.accounts.filter(function (item) { return item.id === state.selected; })[0] || {};
+    var observation = account.observation || {};
+    var authorized = observation.user && observation.user.authorized === true;
+    var allowed = !authorized && account.status === 'active' && !account.running && !account.pending && !state.busy;
+    var consent = $('b26-auth-consent');
+    consent.disabled = !allowed;
+    if (!allowed) { consent.checked = false; }
+    $('b26-authorize').disabled = !allowed || !consent.checked;
   }
 
   function render() {
@@ -97,6 +108,7 @@
     state.selected = loginId;
     var account = state.accounts.filter(function (item) { return item.id === loginId; })[0];
     if (!account) { return; }
+    $('b26-auth-consent').checked = false;
     $('b26-detail').hidden = false;
     $('b26-detail-title').textContent = (account.name || '账号') + ' ' + (account.phone_masked || '');
     var observation = account.observation || {};
@@ -112,7 +124,8 @@
     }
     $('b26-auth').textContent = authorized
       ? '官方已记录授权同意（authorized=true）。'
-      : '官方显示尚未授权同意（authorized=false）：本页不代为授权，答题/组队/抽奖均不提交；请先在官方活动页完成同意。';
+      : '官方显示尚未授权同意（authorized=false）：本页不会自动授权；请先阅读官方活动规则，再由你明确确认提交。';
+    authorizationToggle();
 
     state.quiz = questionsOf(observation);
     state.answer = '';
@@ -121,8 +134,8 @@
     quiz.innerHTML = '';
     if (!state.quiz.length) {
       quiz.innerHTML = '<p class="b26-empty">' + (authorized
-        ? '官方 prepare 当前未返回题目（可能已答完或响应字段未核实）；未接通时不提供提交按钮。'
-        : '官方 prepare 未返回题目：需先在官方活动页完成“授权同意”后重新查询。') +
+        ? '官方本次未返回题目：可能已答完、授权后题目尚未下发或响应字段有变化；请稍后点“查询官方状态”核对。'
+        : '官方 prepare 未返回题目：需先完成“授权同意”后重新查询。') +
         '</p>';
     }
     state.quiz.forEach(function (item) {
@@ -137,7 +150,7 @@
         input.addEventListener('change', function () {
           state.answer = option.value;
           state.qid = item.qid;
-          /* 未授权（authorized=false）时本页不代为授权，也不提供提交。 */
+          /* 未授权（authorized=false）时不提供答题提交，需另行明确确认授权。 */
           $('b26-answer').disabled = !authorized;
         });
         label.appendChild(input);
@@ -198,6 +211,7 @@
          (pending.uncertain ? ' · 结果不确定' : '') + '；请先查询官方状态，不会自动重放。')
       : '无';
     $('b26-clear').disabled = !pending;
+    authorizationToggle();
   }
 
   function load() {
@@ -231,18 +245,27 @@
   }
 
   function submit(path, body, confirmText) {
-    if (!state.selected) { return; }
+    if (!state.selected || state.busy) { return; }
     if (!window.confirm(confirmText)) { return; }
-    feedback('正在提交…');
-    post(path, Object.assign({ id: state.selected, confirmed: true }, body))
+    state.busy = true;
+    authorizationToggle();
+    feedback('正在提交，请勿重复点击…');
+    return post(path, Object.assign({ id: state.selected, confirmed: true }, body))
       .then(function (data) {
         feedback(data.message || '已提交。');
-        return load();
       })
-      .catch(function (error) { feedback(error.message, true); return load(); });
+      .catch(function (error) { feedback(error.message, true); })
+      .then(function () { state.busy = false; return load(); })
+      .catch(function (error) { feedback(error.message, true); });
   }
 
   $('b26-refresh').addEventListener('click', function () { load(); });
+  $('b26-auth-consent').addEventListener('change', authorizationToggle);
+  $('b26-authorize').addEventListener('click', function () {
+    if (!$('b26-auth-consent').checked) { return; }
+    submit('/api/bill26/authorize', {},
+      '确认以该共享账号向中国移动官方提交授权同意？这会写入官方记录；请先核对官方活动规则，结果不确定时不会自动重试。');
+  });
   $('b26-save-settings').addEventListener('click', function () {
     post('/api/bill26/settings', {
       enabled: $('b26-enabled').checked,

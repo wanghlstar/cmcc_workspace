@@ -94,7 +94,34 @@ def _accumulate_claimable(month, count):
             last_day = max(last_day, int(item.get('num', item.get('order')) or 0))
         except (TypeError, ValueError):
             continue
+    # 新版 markstatus 把「已达成、尚未领取」的档位放在 taskAwardChance；
+    # 老响应没有该字段时继续按 accumulateTaskInfo 判断。
+    chances = month.get('taskAwardChance')
     items = []
+    if isinstance(chances, list):
+        for item in chances:
+            if not isinstance(item, dict):
+                continue
+            task_id = str(item.get('id') or '').strip()
+            if not task_id.isdigit():
+                continue
+            num = item.get('num')
+            try:
+                days = int(num)
+            except (TypeError, ValueError):
+                days = None
+            if days is None:
+                continue
+            if days <= 0:
+                continue
+            entry = {'id': task_id, 'days': days, 'num': str(num),
+                     'lottery': bool(item.get('lottery')) or str(item.get('prizeType')) == '2',
+                     'text': str(item.get('lotteryText') or '')[:40]}
+            if last_day >= 28 and days == last_day:
+                entry['full_month'] = True
+            items.append(entry)
+        if items:
+            return sorted(items, key=lambda item: (item['days'], item['id']))
     for item in tasks:
         if str(item.get('status') or '') == '1':
             continue
@@ -217,6 +244,12 @@ class CheckinClient:
         except requests.RequestsError as error:
             raise CheckinError('请求中断，结果待核实；本次没有自动重发' if writing else '连接签到服务失败，请稍后重试',
                                'RESULT_UNCERTAIN' if writing else 'UPSTREAM_NETWORK', uncertain=writing) from error
+        if response.status_code in (301, 302, 303, 307, 308):
+            if self.credential_cache is not None and getattr(client, '_credential_binding', None):
+                if not writing and self.credential_cache.recover(client):
+                    return self._post(client, path, body, snapshot=snapshot)
+                self.credential_cache.invalidate(client)
+            raise CheckinError('签到服务 HTTP ' + str(response.status_code), 'UPSTREAM_HTTP', uncertain=writing)
         if response.status_code not in (200,401):
             raise CheckinError('签到服务 HTTP '+str(response.status_code), 'UPSTREAM_HTTP', uncertain=writing)
         try:
@@ -299,7 +332,7 @@ class CheckinClient:
         finally:
             client.close()
 
-    def _inspect(self, client, *, flash_paused_until=None):
+    def _inspect(self, client, *, flash_paused_until=None, keep=None):
         common = _data(self._post(client, 'info/commonInfo'), stage='活动配置查询')
         if not isinstance(common, dict):
             raise CheckinError('未取得官方签到配置', 'UPSTREAM_FORMAT')
@@ -312,6 +345,8 @@ class CheckinClient:
         if (not isinstance(month, dict) or not isinstance(month.get('markstatus'), list)
                 or not isinstance(month.get('userinfo'), dict)):
             raise CheckinError('未取得本月签到记录', 'UPSTREAM_FORMAT')
+        if keep is not None:
+            keep['month'] = month
         today = now.strftime('%Y%m%d')
         day = next((item for item in month['markstatus'] if item.get('date') == today), None)
         if day is None or str(day.get('status')) not in {'0', '1'}:
@@ -423,18 +458,22 @@ class CheckinClient:
                 response = self._post(client, 'mark31/taskAward/'+task_id, {},
                                       snapshot=snapshot, before_submit=before_submit)
             except CheckinError as error:
-                claims.append({'days': days, 'task_id': task_id, 'name': '', 'state': 'failed',
+                claims.append({'days': days, 'num': str(item.get('num') or days), 'id': task_id,
+                               'task_id': task_id, 'name': '', 'state': 'failed',
                                'message': str(error), 'uncertain': error.uncertain})
                 break
             if response.get('code') != 'SUCCESS':
                 code = str(response.get('status') or response.get('code') or 'UNKNOWN')
-                claims.append({'days': days, 'task_id': task_id, 'name': '', 'state': 'failed',
+                claims.append({'days': days, 'num': str(item.get('num') or days), 'id': task_id,
+                               'task_id': task_id, 'name': '', 'state': 'failed',
                                'message': _result_message(code, '累计签到奖励暂未领取')})
                 break
             data = response.get('data')
             prize = data if isinstance(data, dict) else {}
-            claim = {'days': days, 'task_id': task_id, 'state': 'claimed',
-                     'name': str(prize.get('prizeName') or prize.get('name') or '')}
+            claim = {'days': days, 'num': str(item.get('num') or days), 'id': task_id,
+                     'task_id': task_id, 'state': 'claimed',
+                     'name': str(prize.get('prizeName') or prize.get('name') or ''),
+                     'lottery': bool(item.get('lottery'))}
             claims.append(claim)
             full_month = bool(item.get('full_month'))
             business = str(prize.get('prizeCategory') or '') == 'BUSINESS_COUPON'
@@ -462,27 +501,40 @@ class CheckinClient:
             if limit is not None:
                 items = items[:max(0, int(limit))]
             claims = self._claim_accumulate(client, items, snapshot, before_submit)
-        return [{'id': item['task_id'], 'num': str(item['days']), 'days': item['days'],
-                 'name': item.get('name', ''),
-                 'state': 'claimed' if item.get('state') == 'claimed' else
+        return [{'id': item['task_id'], 'num': str(item.get('num') or item['days']), 'days': item['days'],
+                 'name': item.get('name', ''), 'lottery': bool(item.get('lottery')),
+                 'state': item.get('state') if item.get('state') in ('claimed', 'needs_activation') else
                           ('unconfirmed' if item.get('uncertain') else 'failed'),
                  'message': item.get('message', '')} for item in claims]
 
-    def signin(self, *, before_submit=None, flash_paused_until=None):
+    @staticmethod
+    def claim_award_records(claims):
+        return [{'id': item.get('task_id') or item.get('id'), 'num': str(item.get('num') or item.get('days')),
+                 'days': item.get('days'),
+                 'name': item.get('name', ''),
+                 'state': item.get('state') if item.get('state') in ('claimed', 'needs_activation') else
+                          ('unconfirmed' if item.get('uncertain') else 'failed'),
+                 'message': item.get('message', '')} for item in claims]
+
+    def signin(self, *, before_submit=None, flash_paused_until=None, auto_award=True):
         with self._session() as (client, snapshot):
-            result, _ = self._inspect(client, flash_paused_until=flash_paused_until)
+            kept = {}
+            result, _ = self._inspect(client, flash_paused_until=flash_paused_until, keep=kept)
             if result['today_state'] == 'signed':
                 done = {**result, 'state': 'already_signed', 'message': '今日已签到，已跳过重复提交', 'submitted': False}
-                claims = self._claim_accumulate(client, result.get('accumulate_claimable', []), snapshot, before_submit)
+                claims = (self._claim_accumulate(client, result.get('accumulate_claimable', []), snapshot, before_submit)
+                          if auto_award else [])
                 if claims:
                     detail = self._accumulate_message(claims)
                     done['accumulate_claims'] = claims
+                    done['awards'] = self.claim_award_records(claims)
                     done['accumulate_message'] = detail
                     done['message'] += '；' + detail
                 return done
             response = self._post(client, 'mark31/domark', {'date': result['date']},
                                   snapshot=snapshot, before_submit=before_submit)
-            updated, _ = self._inspect(client, flash_paused_until=flash_paused_until)
+            latest = {}
+            updated, _ = self._inspect(client, flash_paused_until=flash_paused_until, keep=latest)
             if updated['today_state'] == 'signed':
                 prize = (response.get('data') or {}).get('markPrize') or {}
                 name = prize.get('name') or prize.get('prizeName') or ''
@@ -496,10 +548,12 @@ class CheckinClient:
                     detail = str(activation.get('message') or '')
                     if detail:
                         result['message'] = message + '；' + detail
-                claims = self._claim_accumulate(client, updated.get('accumulate_claimable', []), snapshot, before_submit)
+                claims = (self._claim_accumulate(client, updated.get('accumulate_claimable', []), snapshot, before_submit)
+                          if auto_award else [])
                 if claims:
                     detail = self._accumulate_message(claims)
                     result['accumulate_claims'] = claims
+                    result['awards'] = self.claim_award_records(claims)
                     result['accumulate_message'] = detail
                     result['message'] += '；' + detail
                 return result

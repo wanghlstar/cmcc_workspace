@@ -10,7 +10,7 @@ from workspace.accounts.storage import LoginStorageError
 from .client import ACTIVITIES, CanvasLotteryClient, CanvasLotteryError, clean_message
 
 SCOPE = 'canvas-lottery'
-KINDS = ('query', 'draw')
+KINDS = ('query', 'draw', 'release')
 MAX_DRAWS = 60
 
 
@@ -213,8 +213,8 @@ class CanvasLotteryScheduler:
         if kind not in KINDS or not isinstance(login_id, str) or not login_id:
             raise CanvasLotteryError('请选择账号及操作。', 'INVALID_OPERATION', 400)
         activity = self._activity(activity_key)
-        if kind == 'draw' and confirmed is not True:
-            raise CanvasLotteryError('抽奖会消耗账号的抽奖次数，请确认后再提交。', 'CONFIRM_REQUIRED', 400)
+        if kind in ('draw', 'release') and confirmed is not True:
+            raise CanvasLotteryError('抽奖或解除待核实都需要明确确认后再提交。', 'CONFIRM_REQUIRED', 400)
         if kind == 'draw' and not next(row for row in self.activities()['activities']
                                        if row['key'] == activity_key)['active']:
             raise CanvasLotteryError('活动尚未开始或已结束。', 'ACTIVITY_CLOSED', 409)
@@ -222,11 +222,18 @@ class CanvasLotteryScheduler:
         key = _key(login_id, activity_key)
         with self.lock:
             if key in self.running:
-                raise CanvasLotteryError('该账号正在处理，请稍候。', 'ACCOUNT_BUSY', 409)
+                raise CanvasLotteryError('该账号已有操作在处理，请等待本次结果。', 'OPERATION_RUNNING', 409)
             pending = self.data['pending'].get(key)
             if kind == 'draw' and isinstance(pending, dict):
                 raise CanvasLotteryError('上次抽奖结果尚未核实，请先查询核对，不会重复提交。',
                                          'SUBMISSION_PENDING', 409)
+            if kind == 'release':
+                if not isinstance(pending, dict):
+                    raise CanvasLotteryError('该账号当前没有待核实的抽奖。', 'NO_PENDING', 409)
+                self._change(lambda data: data['pending'].pop(key, None))
+                return {'status': 'released',
+                        'message': '已解除待核实锁定。请确认你已在官方 App 查验本次抽奖没有中奖记录，'
+                                   '之后再次抽奖将是一次新的提交。'}
             self.running.add(key)
         try:
             client = self._client(login_id)

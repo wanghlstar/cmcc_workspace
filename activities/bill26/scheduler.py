@@ -34,7 +34,7 @@ CAMPAIGN = {
     'start_verified': False,
     'rewards_note': '9 万份话费券（5 元档为主）+ 流量券 + 手机 / 蓝牙耳机；抽奖券来源＝答题 + 组队。',
 }
-OPERATIONS = ('refresh', 'answer', 'match', 'ack', 'draw')
+OPERATIONS = ('refresh', 'authorize', 'answer', 'match', 'ack', 'draw')
 DEFAULT_SETTINGS = {'enabled': True, 'time': '09:30', 'auto_draw': True}
 MAX_AUTO_STEPS = 20
 _TIME = re.compile(r'(?:[01]\d|2[0-3]):[0-5]\d')
@@ -46,7 +46,7 @@ UNVERIFIED = (
     'submit 是否强校验 constId 未核实：提交前按官方口径取 _zw.ConstID 令牌（轻量缓存请求 / 内嵌 V8 固定 SDK），取不到则与官方前端一样不带 constId 提交',
     'constId 缺失时官方是否拒收未核实',
     'prizes.status 枚举未确认，原样展示',
-    'authReport / openReport 是否为答题前置未确认（官方前端失败即忽略，本包不调用）',
+    'authReport 已按官方前端接入，仅由用户显式确认触发；真实响应与 authorized 是否即时更新未实测，openReport 仍不调用',
     'rewardList 实测为全站中奖公示（含 provinceCode/prizeInfo/phoneMask），不是本人奖励列表',
     '实物奖品收件信息与卡券兑换接口在官方 bundle 内不存在，保持未接通',
     '自动答题按官方题目顺序逐题提交（无题库时选第一选项）；官方前端答错也发抽奖券/奖品，但不保证每题必对',
@@ -60,7 +60,8 @@ def _safe_user(data):
         'mobile': clean_message(data.get('mobile') or data.get('phone') or ''),
         'gold_card': bool(data.get('goldCard')),
         'open_status': str(data.get('openStatus') or ''),
-        'authorized': bool(data.get('authorized')),
+        # 与官方前端的严格判定保持一致；不能把字符串 "false" 当成已授权。
+        'authorized': data.get('authorized') is True,
         'has_available_tasks': bool(data.get('hasAvailableTasks')),
         'channel': str(data.get('channel') or ''),
     }
@@ -474,7 +475,7 @@ class Bill26Scheduler:
             self._block(login_id, error)
         raise error
 
-    def _verify_after(self, login_id, client, intent, result):
+    def _verify_after(self, login_id, client, intent, result, verify=None):
         """提交后回查官方状态；回查失败则保留 pending，不重放。"""
         try:
             observation = self._observe(client, self._stored_prepare(login_id))
@@ -484,6 +485,11 @@ class Bill26Scheduler:
             return {'status': 'unknown', 'result': result,
                     'message': '已提交但官方状态回查失败，请刷新查询核对；不会自动重试。'}
         self._save_observation(login_id, observation)
+        if verify is not None and not verify(observation):
+            error = '官方未回查确认本次操作生效，请先刷新核对；不会自动重试。'
+            self._change(lambda data: self._record(data, login_id).__setitem__(
+                'pending', {**intent, 'uncertain': True, 'error': error}))
+            return {'status': 'unknown', 'result': result, 'observation': observation, 'message': error}
         history = {**intent, 'result': result, 'at': time.time()}
         self._clear_pending(login_id, history)
         return {'status': 'submitted', 'result': result, 'observation': observation,
@@ -509,6 +515,8 @@ class Bill26Scheduler:
         elif operation == 'ackEvent':
             row = next((item for item in observation['matches'] if item['event_id'] == target), None)
             verified = bool(row and row['group'] != 'pending')
+        elif operation == 'authorize':
+            verified = observation['user']['authorized'] is True
         if verified:
             self._clear_pending(login_id, {**pending, 'verified_by': 'official', 'at': time.time()})
             return None
@@ -570,19 +578,19 @@ class Bill26Scheduler:
 
     # ---------------------------------------------------------------- 写操作
 
-    def _write(self, login_id, operation, target, action, *, precheck=None, client=None, prepare=None):
+    def _write(self, login_id, operation, target, action, *, precheck=None, client=None, prepare=None, verify=None):
         account = self._account(login_id)
         self._begin(login_id, skip_running=client is not None)
         try:
             if client is None:
                 client = self._client(login_id)
                 with client.connect():
-                    return self._write_inner(login_id, operation, target, action, precheck, client, prepare)
-            return self._write_inner(login_id, operation, target, action, precheck, client, prepare)
+                    return self._write_inner(login_id, operation, target, action, precheck, client, prepare, verify)
+            return self._write_inner(login_id, operation, target, action, precheck, client, prepare, verify)
         finally:
             self._release(login_id)
 
-    def _write_inner(self, login_id, operation, target, action, precheck, client, prepare=None):
+    def _write_inner(self, login_id, operation, target, action, precheck, client, prepare=None, verify=None):
         # 写前只读回查；题目沿用上次页面装载的 prepare 结果，不再重复调用 prepare。
         observation = self._observe(client, prepare or self._stored_prepare(login_id))
         self._save_observation(login_id, observation)
@@ -597,7 +605,44 @@ class Bill26Scheduler:
             result = action(client)
         except Bill26Error as error:
             return self._failed(login_id, error, intent)
-        return self._verify_after(login_id, client, intent, result)
+        return self._verify_after(login_id, client, intent, result, verify)
+
+    def authorize(self, login_id, *, confirmed=False):
+        if confirmed is not True:
+            raise Bill26Error('授权同意会写入官方记录，请核对规则并确认后再提交。', 'CONFIRM_REQUIRED', 400)
+
+        def precheck(observation):
+            if observation['user']['authorized']:
+                return {'status': 'already_authorized', 'message': '官方已记录授权同意，无需重复提交。'}
+            return None
+
+        outcome = self._write(login_id, 'authorize', 'consent',
+                              lambda client: _safe_result('authReport', client.authorize()),
+                              precheck=precheck,
+                              verify=lambda observation: observation['user']['authorized'] is True)
+        if outcome.get('status') == 'submitted':
+            # 授权已经由官方回查确认，不能再因为后续只读装载失败把这次授权改判为不确定。
+            try:
+                loaded = self._load(login_id)
+            except Bill26Error as error:
+                outcome['message'] = ('官方已确认授权同意（authorized=true），但报告与题目自动装载失败：'
+                                      + clean_message(error) + '。请稍后重新查询；不会重复提交授权。')
+            else:
+                if loaded.get('status') == 'checked':
+                    outcome['observation'] = loaded['observation']
+                    if loaded['observation'].get('prepare_error'):
+                        outcome['message'] = ('官方已确认授权同意（authorized=true），但报告与题目本次未装载成功：'
+                                              + loaded['observation']['prepare_error']
+                                              + '。请稍后重新查询；不会重复提交授权。')
+                    elif loaded['observation']['user']['authorized'] is not True:
+                        outcome['message'] = ('官方刚才已回查确认授权同意，但再次装载显示尚未授权。'
+                                              '请稍后重新查询核对；不会重复提交授权。')
+                    else:
+                        outcome['message'] = '官方已确认授权同意（authorized=true），并已自动装载报告与题目。'
+                else:
+                    outcome['message'] = ('官方已确认授权同意（authorized=true），但页面数据本次未能装载。'
+                                          '请稍后重新查询；不会重复提交授权。')
+        return outcome
 
     def answer(self, login_id, qid, answer, *, confirmed=False, client=None, prepare=None):
         if confirmed is not True:

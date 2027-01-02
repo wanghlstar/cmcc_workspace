@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="/static/mobile.css?v=mobile-1">
   <link rel="stylesheet" href="/activities/bill26/static/bill26.css">
   <script src="/static/workspace.js" defer></script><script src="/static/mobile.js?v=mobile-1" defer></script>
-  <script src="/activities/bill26/static/bill26.js" defer></script>
+  <script src="/activities/bill26/static/bill26.js?v=20261231-auth" defer></script>
   {% include 'theme_head.html' %}
 </head>
 <body class="workspace-app" data-workspace="bill26">
@@ -61,8 +61,14 @@
     <div class="b26-block">
       <h3>官方授权状态</h3>
       <p id="b26-auth" class="b26-note">官方授权状态以查询结果为准。</p>
-      <p class="b26-note">本页不代为授权：官方授权同意只能在官方活动页完成，本页只读取 userInfo 的授权状态。
-        报告与题目来自官方页面主数据装载接口 prepare（agree=1），随“查询官方状态”装载，不是授权提交。</p>
+      <p class="b26-note">授权同意不会自动提交，也不会随“查询官方状态”触发。请在核对官方活动规则后自行勾选并确认；
+        本地页面通过官方同一活动域提交 authReport，不带幂等头，结果不确定时保留待核实标记且不自动重试。
+        userInfo.authorized 回查为 true 后才确认成功。</p>
+      <label class="b26-note"><input id="b26-auth-consent" type="checkbox" disabled>
+        我已阅读官方活动规则，同意以当前共享账号向官方提交授权确认。</label>
+      <button id="b26-authorize" class="primary" type="button" disabled>提交授权同意</button>
+      <p class="b26-note">报告与题目来自官方页面主数据装载接口 prepare（agree=1），随“查询官方状态”装载，不是授权提交。
+        官方确认授权成功后，本页会自动做一次只读装载以刷新报告与题目，不会重复提交授权。</p>
     </div>
 
     <div class="b26-block">
@@ -109,14 +115,16 @@
       <li>活动开始时间未核实，仅确认活动至 2027-01-25。</li>
       <li>题目与报告来自 prepare（body {"agree":1}）的 data.quiz.questions / data.report，响应结构未实测；
         解析不到就留空，答题按钮不会给出。</li>
-      <li>prepare 是否落库“同意”、是否幂等、重复调用是否重复发券未实测：只在点击“查询官方状态”时随页面装载调用一次，不后台轮询。</li>
+      <li>公开前端显示 prepare 是报告与题目的页面主数据装载，authReport 才是勾选同意后的授权请求；
+        prepare 在后端是否落库“同意”、是否幂等仍未实测。本包只在主动查询（含授权确认成功后的自动装载）时调用，不后台轮询。</li>
       <li>续答进度取 prepare.quiz.answeredCount；entry.flow 实测没有 answeredCount，questionCount / nextQid 语义未核实。</li>
       <li>rewardList 为全站中奖公示（含 provinceCode/prizeInfo/phoneMask），不是本人奖励列表。</li>
-      <li>各写接口（submit/match/ackEvent/draw）的完整响应字段未核实；自动流程按官方顺序逐题提交，写前查询、写后回查，结果不确定保留待核实且不会自动重放。</li>
+      <li>各写接口（authReport/submit/match/ackEvent/draw）的真实响应字段未实测；授权需用户逐账号明确勾选并确认，不会自动触发。自动流程按官方顺序逐题提交，写前查询、写后回查，结果不确定保留待核实且不会自动重放。</li>
       <li>自动答题按官方题目顺序逐题提交（无题库时选第一选项）；官方前端答错也可能发放抽奖券/奖品，提交后返回 correctAnswer，因此无法保证全对。</li>
       <li>答题 submit 是否强制校验风控 constId 未核实：提交前按官方口径取 _zw.ConstID 令牌
         （轻量缓存请求 / 内嵌 V8 固定 SDK），取不到则与官方前端一样不带 constId 提交。</li>
-      <li>官方授权同意（authReport）与打开报告（openReport）本包不调用：授权只能在官方页面完成。</li>
+      <li>官方授权同意已通过 authReport 接入，但 authReport 成功是否立即反映到 userInfo.authorized、是否存在独立提交前置校验，仍需真实账号验证后才能确认；
+        打开报告（openReport）埋点本包不调用。</li>
       <li>每日到访赠券由官方在进入页面时判定，本包无对应写接口；抽奖券仅来自答题与组队。</li>
     </ul>
   </section>

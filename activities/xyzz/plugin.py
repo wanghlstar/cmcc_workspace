@@ -1,6 +1,7 @@
 """幸运转转赚活动插件：浏览我的权益页并抽奖领奖。"""
 from flask import Blueprint, jsonify, request
 
+from workspace.accounts.storage import LoginStorageError
 from workspace.ui_assets import render_ui_page
 
 from .client import Coc3Error
@@ -12,10 +13,10 @@ class Controller:
     cleanup_storage_prefixes = ()
     cleanup_credential_scopes = ()
 
-    def __init__(self, credentials, accounts, storage, automation=None, credential_cache=None):
+    def __init__(self, credentials, accounts, storage, credential_cache=None, executor=None):
         self.deleted = False
         self.scheduler = XyzzScheduler(credentials, accounts, storage=storage,
-                                       automation=automation, credential_cache=credential_cache)
+                                       credential_cache=credential_cache, executor=executor)
 
     def metadata(self):
         return {'active': not self.deleted, 'ended': False,
@@ -33,8 +34,8 @@ class Controller:
 
 def register(app, credentials, accounts, storage):
     controller = Controller(credentials, accounts, storage,
-                            automation=app.extensions.get('account_automation'),
-                            credential_cache=app.extensions.get('credential_cache'))
+                            credential_cache=app.extensions.get('credential_cache'),
+                            executor=app.extensions.get('regular_executor'))
     blueprint = Blueprint('xyzz', __name__, template_folder='templates', static_folder='static',
                           static_url_path='/activities/xyzz/static')
 
@@ -52,6 +53,10 @@ def register(app, credentials, accounts, storage):
         return render_ui_page('xyzz', 'xyzz.html', title='幸运转转赚 · 本地工具台',
                               workspace='xyzz', feature='xyzz')
 
+    @blueprint.errorhandler(LoginStorageError)
+    def storage_error_handler(error):
+        return jsonify(error=str(error), code='STORAGE_ERROR'), 500
+
     @blueprint.get('/api/xyzz/status')
     def status():
         return jsonify(controller.scheduler.status())
@@ -60,11 +65,23 @@ def register(app, credentials, accounts, storage):
     def settings():
         return jsonify(controller.scheduler.update_settings(request.get_json(silent=True)))
 
+    @blueprint.post('/api/xyzz/refresh')
+    def refresh():
+        payload = request.get_json(silent=True)
+        login_id = payload.get('id') if isinstance(payload, dict) else None
+        if login_id is not None and not isinstance(login_id, str):
+            raise Coc3Error('请选择要查询的账号。', 'INVALID_OPERATION', 400)
+        return jsonify(controller.scheduler.refresh(login_id))
+
     @blueprint.post('/api/xyzz/run')
     def run():
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict) or not isinstance(payload.get('id'), str):
             raise Coc3Error('请选择要执行的账号。', 'INVALID_OPERATION', 400)
+        if payload.get('kind', 'run') not in ('run', 'refresh'):
+            raise Coc3Error('不支持的操作类型。', 'INVALID_OPERATION', 400)
+        if payload.get('kind') == 'refresh':
+            return jsonify(controller.scheduler.refresh(payload['id']))
         return jsonify(controller.scheduler.run(payload['id'], manual=True))
 
     app.register_blueprint(blueprint)
